@@ -1,0 +1,903 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import {
+  BarChart,
+  Bar,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  AlertTriangle,
+  Boxes,
+  FileSpreadsheet,
+  LayoutDashboard,
+  Megaphone,
+  Package,
+  Shield,
+  ShoppingCart,
+  Truck,
+  Users,
+} from 'lucide-react';
+import { API_BASE, apiFetch, FAVICON_MARK_SRC, formatINR } from '@/lib/api';
+import { useStore } from '@/lib/store';
+
+type AdminTab = 'overview' | 'products' | 'inventory' | 'procurement' | 'orders' | 'crm' | 'cms' | 'rbac';
+
+export default function AdminDashboardPage() {
+  const { session, setSession } = useStore();
+  const [tab, setTab] = useState<AdminTab>('overview');
+  const [overview, setOverview] = useState<any>(null);
+  const [products, setProducts] = useState<any[]>([]);
+  const [invSummary, setInvSummary] = useState<any>(null);
+  const [batches, setBatches] = useState<any[]>([]);
+  const [suppliers, setSuppliers] = useState<any[]>([]);
+  const [posList, setPosList] = useState<any[]>([]);
+  const [orders, setOrders] = useState<any[]>([]);
+  const [customers, setCustomers] = useState<any[]>([]);
+  const [users, setUsers] = useState<any[]>([]);
+  const [cmsData, setCmsData] = useState<any>(null);
+  const [bannerTitle, setBannerTitle] = useState('');
+  const [bannerImg, setBannerImg] = useState('https://drvenkys.b-cdn.net/uploads/carousels/1769271857826_750723.webp');
+  const [newProdName, setNewProdName] = useState('');
+  const [newProdSku, setNewProdSku] = useState('');
+  const [newProdPrice, setNewProdPrice] = useState(499);
+  const [rzpEnabled, setRzpEnabled] = useState(false);
+  const [rzpMode, setRzpMode] = useState<'test' | 'live'>('test');
+  const [rzpKeyId, setRzpKeyId] = useState('');
+  const [rzpKeySecret, setRzpKeySecret] = useState('');
+  const [rzpWebhookSecret, setRzpWebhookSecret] = useState('');
+  const [rzpMasked, setRzpMasked] = useState('');
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
+
+  // Vendor & Purchase Order states
+  const [supName, setSupName] = useState('');
+  const [supPhone, setSupPhone] = useState('');
+  const [supTerms, setSupTerms] = useState('Net 30');
+  const [poSupplierId, setPoSupplierId] = useState('');
+  const [poVariantId, setPoVariantId] = useState('');
+  const [poQty, setPoQty] = useState(20);
+  const [poCost, setPoCost] = useState(500);
+  const [poModal, setPoModal] = useState<any>(null);
+
+  // Order Management & Invoice states
+  const [orderFilterSource, setOrderFilterSource] = useState('all');
+  const [invoiceModal, setInvoiceModal] = useState<any>(null);
+
+  // CRM & Coupon states
+  const [custName, setCustName] = useState('');
+  const [custPhone, setCustPhone] = useState('');
+  const [petCustId, setPetCustId] = useState('');
+  const [petName, setPetName] = useState('');
+  const [petSpecies, setPetSpecies] = useState('dog');
+  const [couponCode, setCouponCode] = useState('');
+  const [couponVal, setCouponVal] = useState(10);
+
+  const token = session?.token;
+  const hasAdminRole = Boolean(
+    session?.user?.roles?.some((r) =>
+      ['super_admin', 'business_owner', 'store_manager', 'purchase_manager', 'order_manager', 'marketing_manager', 'accountant'].includes(r),
+    ),
+  );
+
+  const loadAll = async () => {
+    if (!token || !hasAdminRole) return;
+    try {
+      const [ov, pr, inv, bat, sup, po, ord, cust, usr, cms] = await Promise.all([
+        apiFetch('/api/v1/analytics/overview', { token }).catch(() => null),
+        apiFetch('/api/v1/catalog/products?limit=100&includeAll=true', { token }).catch(() => ({ products: [] })),
+        apiFetch('/api/v1/inventory/summary', { token }).catch(() => null),
+        apiFetch('/api/v1/inventory/batches', { token }).catch(() => ({ batches: [] })),
+        apiFetch('/api/v1/procurement/suppliers', { token }).catch(() => ({ suppliers: [] })),
+        apiFetch('/api/v1/procurement/purchase-orders', { token }).catch(() => ({ purchaseOrders: [] })),
+        apiFetch('/api/v1/orders', { token }).catch(() => ({ orders: [] })),
+        apiFetch('/api/v1/crm/customers', { token }).catch(() => ({ customers: [] })),
+        apiFetch('/api/v1/auth/users', { token }).catch(() => ({ users: [] })),
+        apiFetch('/api/v1/cms/bootstrap').catch(() => null),
+        apiFetch('/api/v1/cms/payment-config', { token }).catch(() => null),
+      ]);
+      setOverview(ov);
+      setProducts(pr.products || []);
+      setInvSummary(inv);
+      setBatches(bat.batches || []);
+      setSuppliers(sup.suppliers || []);
+      setPosList(po.purchaseOrders || []);
+      setOrders(ord.orders || []);
+      setCustomers(cust.customers || []);
+      setUsers(usr.users || []);
+      setCmsData(cms);
+      if (!poSupplierId && sup.suppliers?.[0]?.id) setPoSupplierId(sup.suppliers[0].id);
+      if (!poVariantId && pr.products?.[0]?.variants?.[0]?.id) setPoVariantId(pr.products[0].variants[0].id);
+      if (!petCustId && cust.customers?.[0]?.id) setPetCustId(cust.customers[0].id);
+    } catch {}
+  };
+
+  const loadPaymentConfig = async () => {
+    if (!token || !hasAdminRole) return;
+    try {
+      const res = await apiFetch('/api/v1/cms/payment-config', { token });
+      if (res?.config) {
+        setRzpEnabled(Boolean(res.config.razorpay_enabled));
+        setRzpMode(res.config.razorpay_mode || 'test');
+        setRzpKeyId(res.config.razorpay_key_id || '');
+        setRzpMasked(res.config.razorpay_key_secret_masked || '');
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    loadAll();
+    loadPaymentConfig();
+  }, [token, hasAdminRole]);
+
+  useEffect(() => {
+    if (!token || !hasAdminRole) return;
+    const es = new EventSource(`${API_BASE}/api/v1/events/stream`);
+    es.onopen = () => setLiveConnected(true);
+    es.onmessage = () => loadAll();
+    es.onerror = () => setLiveConnected(false);
+    return () => es.close();
+  }, [token, hasAdminRole]);
+
+  const adminLogin = async () => {
+    const res = await apiFetch('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'admin@drvenkyspetstore.com', password: 'Venky@2026' }),
+    });
+    setSession({ token: res.accessToken, user: res.user });
+  };
+
+  if (!session || !hasAdminRole) {
+    return (
+      <div className="max-w-md mx-auto px-4 py-16">
+        <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-4">
+          <img src={FAVICON_MARK_SRC} alt="" className="w-14 h-14 mx-auto rounded-2xl" />
+          <h1 className="font-display text-2xl font-extrabold text-slate-900">Admin &amp; CMS Portal</h1>
+          <p className="text-xs text-slate-500">Sign in with Owner, Store Manager, Inventory, or Marketing credentials.</p>
+          <button onClick={adminLogin} className="w-full py-3 rounded-full bg-brand-green text-white font-bold text-sm">
+            Sign in as Super Admin (Dr. Venky)
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const createQuickProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/v1/catalog/products', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ name: newProdName, sku: newProdSku, sellingPrice: newProdPrice, salePrice: newProdPrice, stockOnHand: 20 }),
+      });
+      setNewProdName('');
+      setNewProdSku('');
+      setStatusMsg('Product created successfully.');
+      loadAll();
+    } catch (err: any) {
+      setStatusMsg(err.message);
+    }
+  };
+
+  const createBanner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await apiFetch('/api/v1/cms/banners', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ title: bannerTitle, imageUrl: bannerImg, placement: 'hero' }),
+    });
+    setBannerTitle('');
+    setStatusMsg('CMS Banner published live to storefront.');
+    loadAll();
+  };
+
+  const saveRazorpayConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/v1/cms/payment-config', {
+        method: 'PATCH',
+        token,
+        body: JSON.stringify({
+          razorpayEnabled: rzpEnabled,
+          razorpayMode: rzpMode,
+          razorpayKeyId: rzpKeyId.trim(),
+          razorpayKeySecret: rzpKeySecret.trim() || undefined,
+          razorpayWebhookSecret: rzpWebhookSecret.trim() || undefined,
+        }),
+      });
+      setRzpKeySecret('');
+      setRzpWebhookSecret('');
+      setStatusMsg('Razorpay payment gateway configuration saved securely.');
+      loadPaymentConfig();
+      loadAll();
+    } catch (err: any) {
+      setStatusMsg(err.message);
+    }
+  };
+
+  const createSupplier = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await apiFetch('/api/v1/procurement/suppliers', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ name: supName, phone: supPhone, paymentTerms: supTerms }),
+    });
+    setSupName('');
+    setSupPhone('');
+    setStatusMsg('Vendor added.');
+    loadAll();
+  };
+
+  const createPO = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!poSupplierId || !poVariantId) return;
+    const res = await apiFetch('/api/v1/procurement/purchase-orders', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ supplierId: poSupplierId, items: [{ variantId: poVariantId, orderedQty: poQty, unitCost: poCost }] }),
+    });
+    setStatusMsg(`Purchase Order ${res.purchaseOrder.po_number} created.`);
+    loadAll();
+  };
+
+  const openPoPrint = async (poId: string) => {
+    const res = await apiFetch(`/api/v1/procurement/purchase-orders/${poId}`, { token });
+    setPoModal(res);
+  };
+
+  const openInvoice = async (orderId: string) => {
+    const res = await apiFetch(`/api/v1/orders/${orderId}/invoice`, { token });
+    setInvoiceModal(res);
+  };
+
+  const updateOrderStatus = async (orderId: string, status: string) => {
+    await apiFetch(`/api/v1/orders/${orderId}/status`, {
+      method: 'PATCH',
+      token,
+      body: JSON.stringify({ status }),
+    });
+    setStatusMsg(`Order status updated to ${status}.`);
+    loadAll();
+  };
+
+  const createCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await apiFetch('/api/v1/crm/customers', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ fullName: custName, phone: custPhone, whatsappOptIn: true }),
+    });
+    setCustName('');
+    setCustPhone('');
+    setStatusMsg('Customer saved to CRM.');
+    loadAll();
+  };
+
+  const addPet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!petCustId) return;
+    await apiFetch(`/api/v1/crm/customers/${petCustId}/pets`, {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ petName, species: petSpecies }),
+    });
+    setPetName('');
+    setStatusMsg('Pet profile added.');
+    loadAll();
+  };
+
+  const createCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await apiFetch('/api/v1/crm/coupons', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ code: couponCode, title: `${couponVal}% Off`, discountType: 'percent', discountValue: couponVal }),
+    });
+    setCouponCode('');
+    setStatusMsg('Coupon created and active for checkout!');
+    loadAll();
+  };
+
+  const navItems: Array<{ id: AdminTab; label: string; icon: any }> = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'products', label: 'Products & CSV', icon: Package },
+    { id: 'inventory', label: 'FEFO Inventory', icon: Boxes },
+    { id: 'procurement', label: 'Suppliers & PO', icon: Truck },
+    { id: 'orders', label: 'Orders', icon: ShoppingCart },
+    { id: 'crm', label: 'CRM & Marketing', icon: Users },
+    { id: 'cms', label: '100% Website CMS', icon: Megaphone },
+    { id: 'rbac', label: 'RBAC & Audit', icon: Shield },
+  ];
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+      <div className="bg-brand-ink text-white rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-xl sm:text-2xl font-extrabold flex items-center gap-2">
+            Dr. Venky&apos;s ERP, Inventory &amp; Website CMS
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${liveConnected ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
+              {liveConnected ? '● Live Sync' : '○ Offline'}
+            </span>
+          </h1>
+          <p className="text-xs text-slate-300">Signed in as {session.user.fullName} ({session.user.roles.join(', ')})</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {navItems.map((n) => {
+            const Icon = n.icon;
+            return (
+              <button
+                key={n.id}
+                onClick={() => setTab(n.id)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                  tab === n.id ? 'bg-brand-green text-white' : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" /> {n.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {statusMsg && <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800">{statusMsg}</div>}
+
+      {/* 1. OVERVIEW */}
+      {tab === 'overview' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white rounded-2xl border border-slate-200 p-5">
+              <div className="text-xs text-slate-500">Gross Sales</div>
+              <div className="text-2xl font-extrabold text-slate-900 mt-1">{formatINR(overview?.summary?.gross_sales)}</div>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-5">
+              <div className="text-xs text-slate-500">Total Orders (Online + POS)</div>
+              <div className="text-2xl font-extrabold text-brand-blue mt-1">{overview?.summary?.total_orders || 0}</div>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-5">
+              <div className="text-xs text-slate-500">Inventory Cost Valuation</div>
+              <div className="text-2xl font-extrabold text-brand-green mt-1">{formatINR(invSummary?.valuation?.cost_valuation)}</div>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-5">
+              <div className="text-xs text-slate-500">Expiring Within 30 Days</div>
+              <div className="text-2xl font-extrabold text-brand-orange mt-1">{invSummary?.expiryAlerts?.within30Days || 0} batches</div>
+            </div>
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-6">
+            <div className="bg-white rounded-3xl border border-slate-200 p-6">
+              <h2 className="font-display font-bold text-base mb-4">Category Revenue Performance</h2>
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={(overview?.categoryPerformance || []).map((c: any) => ({ ...c, revenue: Number(c.revenue || 0) }))}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="category" tick={{ fontSize: 11 }} />
+                    <YAxis tick={{ fontSize: 11 }} />
+                    <Tooltip formatter={(v: any) => formatINR(Number(v))} />
+                    <Bar dataKey="revenue" fill="#079501" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+            <div className="bg-white rounded-3xl border border-slate-200 p-6">
+              <h2 className="font-display font-bold text-base mb-4">Sales Channel Comparison (POS vs Website)</h2>
+              <div className="space-y-3">
+                {(overview?.channelBreakdown || []).map((c: any) => (
+                  <div key={c.source} className="p-4 rounded-2xl bg-slate-50 border border-slate-100 flex justify-between items-center">
+                    <div>
+                      <div className="font-bold uppercase text-xs text-slate-800">{c.source}</div>
+                      <div className="text-xs text-slate-500">{c.orders} orders</div>
+                    </div>
+                    <div className="text-lg font-extrabold text-brand-green">{formatINR(c.revenue)}</div>
+                  </div>
+                ))}
+                {(overview?.channelBreakdown || []).length === 0 && <p className="text-xs text-slate-400">Complete a POS or online order to see live channel comparison.</p>}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. PRODUCTS & CSV */}
+      {tab === 'products' && (
+        <div className="space-y-6">
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 flex flex-wrap items-end justify-between gap-4">
+            <form onSubmit={createQuickProduct} className="flex flex-wrap items-end gap-3">
+              <div>
+                <label className="text-xs font-semibold block mb-1">Product Name</label>
+                <input required value={newProdName} onChange={(e) => setNewProdName(e.target.value)} placeholder="e.g. Drools Focus Puppy 3kg" className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold block mb-1">SKU</label>
+                <input required value={newProdSku} onChange={(e) => setNewProdSku(e.target.value)} placeholder="DV-NEW-01" className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+              </div>
+              <div>
+                <label className="text-xs font-semibold block mb-1">Price (₹)</label>
+                <input type="number" value={newProdPrice} onChange={(e) => setNewProdPrice(Number(e.target.value))} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-28" />
+              </div>
+              <button type="submit" className="px-5 py-2 rounded-xl bg-brand-green text-white text-xs font-bold">+ Add Product</button>
+            </form>
+            <a
+              href={`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/api/v1/catalog/export/csv`}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-blue-soft text-brand-blue text-xs font-bold"
+            >
+              <FileSpreadsheet className="w-4 h-4" /> Export CSV
+            </a>
+          </div>
+
+          <div className="bg-white rounded-3xl border border-slate-200 overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-b border-slate-200">
+                <tr>
+                  <th className="p-3">SKU</th>
+                  <th className="p-3">Product</th>
+                  <th className="p-3">Brand</th>
+                  <th className="p-3">Price</th>
+                  <th className="p-3">Stock</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {products.map((p) => (
+                  <tr key={p.id}>
+                    <td className="p-3 font-mono">{p.sku}</td>
+                    <td className="p-3 font-semibold text-slate-900">{p.name}</td>
+                    <td className="p-3">{p.brand_name}</td>
+                    <td className="p-3 font-bold">{formatINR(p.sale_price ?? p.selling_price)}</td>
+                    <td className="p-3">{p.variants?.[0]?.stock_on_hand ?? 0}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 3. FEFO INVENTORY */}
+      {tab === 'inventory' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 text-xs">
+              <div className="font-bold text-rose-700 flex items-center gap-1"><AlertTriangle className="w-4 h-4" /> Expired</div>
+              <div className="text-2xl font-extrabold mt-1">{invSummary?.expiryAlerts?.expired || 0}</div>
+            </div>
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs">
+              <div className="font-bold text-amber-800">Expiring &lt; 30 Days</div>
+              <div className="text-2xl font-extrabold mt-1">{invSummary?.expiryAlerts?.within30Days || 0}</div>
+            </div>
+            <div className="bg-sky-50 border border-sky-200 rounded-2xl p-4 text-xs">
+              <div className="font-bold text-sky-800">Expiring &lt; 60 Days</div>
+              <div className="text-2xl font-extrabold mt-1">{invSummary?.expiryAlerts?.within60Days || 0}</div>
+            </div>
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs">
+              <div className="font-bold text-emerald-800">Expiring &lt; 90 Days</div>
+              <div className="text-2xl font-extrabold mt-1">{invSummary?.expiryAlerts?.within90Days || 0}</div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-3xl border border-slate-200 overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-b border-slate-200">
+                <tr>
+                  <th className="p-3">Batch #</th>
+                  <th className="p-3">Product / Variant</th>
+                  <th className="p-3">Expiry Date</th>
+                  <th className="p-3">Available Qty</th>
+                  <th className="p-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {batches.map((b) => (
+                  <tr key={b.id}>
+                    <td className="p-3 font-mono">{b.batch_number}</td>
+                    <td className="p-3 font-semibold">{b.product_name} ({b.variant_name})</td>
+                    <td className="p-3">{b.expiry_date ? String(b.expiry_date).slice(0, 10) : 'N/A'}</td>
+                    <td className="p-3 font-bold">{b.available_qty}</td>
+                    <td className="p-3">{b.is_expired ? <span className="text-rose-600 font-bold">EXPIRED (Blocked)</span> : <span className="text-emerald-700 font-semibold">Active FEFO</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 4. VENDOR MANAGEMENT & PURCHASE ORDERS */}
+      {tab === 'procurement' && (
+        <div className="space-y-6">
+          <div className="grid md:grid-cols-2 gap-6">
+            <form onSubmit={createSupplier} className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3 text-xs">
+              <h2 className="font-display font-bold text-base">Add Vendor / Supplier</h2>
+              <input required value={supName} onChange={(e) => setSupName(e.target.value)} placeholder="Supplier / Company Name" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <div className="grid grid-cols-2 gap-2">
+                <input required value={supPhone} onChange={(e) => setSupPhone(e.target.value)} placeholder="Phone (+91...)" className="px-3 py-2 rounded-xl border border-slate-200" />
+                <input value={supTerms} onChange={(e) => setSupTerms(e.target.value)} placeholder="Payment Terms (e.g. Net 30)" className="px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <button type="submit" className="px-5 py-2.5 rounded-xl bg-brand-green text-white font-bold">+ Add Vendor</button>
+            </form>
+
+            <form onSubmit={createPO} className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3 text-xs">
+              <h2 className="font-display font-bold text-base">Create Purchase Order (PO)</h2>
+              <select value={poSupplierId} onChange={(e) => setPoSupplierId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+              <select value={poVariantId} onChange={(e) => setPoVariantId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                {products.flatMap((p) => (p.variants || []).map((v: any) => <option key={v.id} value={v.id}>{v.sku} — {p.name} ({v.variant_name})</option>))}
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <input type="number" min={1} value={poQty} onChange={(e) => setPoQty(Number(e.target.value))} placeholder="Order Qty" className="px-3 py-2 rounded-xl border border-slate-200" />
+                <input type="number" min={1} value={poCost} onChange={(e) => setPoCost(Number(e.target.value))} placeholder="Unit Cost ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <button type="submit" className="px-5 py-2.5 rounded-xl bg-brand-blue text-white font-bold">Issue Purchase Order</button>
+            </form>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-6">
+            <div className="bg-white rounded-3xl border border-slate-200 p-6">
+              <h2 className="font-display font-bold text-base mb-3">Vendors ({suppliers.length})</h2>
+              <div className="space-y-2 text-xs">
+                {suppliers.map((s) => (
+                  <div key={s.id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex justify-between items-center">
+                    <div>
+                      <div className="font-bold text-slate-900">{s.name}</div>
+                      <div className="text-slate-500">{s.phone} • {s.payment_terms}</div>
+                    </div>
+                    <div className="text-right">
+                      <div className="font-bold text-slate-700">Bal: {formatINR(s.outstanding_balance)}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="bg-white rounded-3xl border border-slate-200 p-6">
+              <h2 className="font-display font-bold text-base mb-3">Purchase Orders ({posList.length})</h2>
+              <div className="space-y-2 text-xs">
+                {posList.map((po) => (
+                  <div key={po.id} className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex justify-between items-center">
+                    <div>
+                      <div className="font-bold">{po.po_number} — {po.supplier_name}</div>
+                      <div className="text-slate-500">Status: {po.status} • {formatINR(po.total_amount)}</div>
+                    </div>
+                    <button onClick={() => openPoPrint(po.id)} className="px-3 py-1.5 rounded-lg bg-brand-ink text-white font-bold">
+                      View / Print PO
+                    </button>
+                  </div>
+                ))}
+                {posList.length === 0 && <p className="text-slate-400">No purchase orders created yet.</p>}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. ORDER MANAGEMENT & INVOICES */}
+      {tab === 'orders' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            {['all', 'website', 'pos', 'whatsapp'].map((src) => (
+              <button
+                key={src}
+                onClick={() => setOrderFilterSource(src)}
+                className={`px-4 py-1.5 rounded-full text-xs font-bold uppercase ${orderFilterSource === src ? 'bg-brand-green text-white' : 'bg-white border border-slate-200 text-slate-700'}`}
+              >
+                {src}
+              </button>
+            ))}
+          </div>
+          <div className="bg-white rounded-3xl border border-slate-200 overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-b border-slate-200">
+                <tr>
+                  <th className="p-3">Order #</th>
+                  <th className="p-3">Source</th>
+                  <th className="p-3">Customer</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3">Total</th>
+                  <th className="p-3">Actions (Invoice / WhatsApp)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {orders
+                  .filter((o) => orderFilterSource === 'all' || o.source === orderFilterSource)
+                  .map((o) => {
+                    const waPhone = (o.customer_phone || '').replace(/[^0-9]/g, '');
+                    const waText = `Hi ${o.customer_name || 'Customer'}, update for your Dr. Venky's Pet Store order ${o.order_number} (${formatINR(o.total_amount)}): Status is now ${o.status.toUpperCase()}.`;
+                    return (
+                      <tr key={o.id}>
+                        <td className="p-3 font-mono font-bold">{o.order_number}</td>
+                        <td className="p-3 uppercase font-semibold">{o.source}</td>
+                        <td className="p-3">{o.customer_name || 'Walk-in'} <div className="text-[10px] text-slate-400">{o.customer_phone}</div></td>
+                        <td className="p-3">
+                          <select
+                            value={o.status}
+                            onChange={(e) => updateOrderStatus(o.id, e.target.value)}
+                            className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                          >
+                            {['new', 'confirmed', 'processing', 'packed', 'ready_for_pickup', 'dispatched', 'out_for_delivery', 'delivered', 'cancelled', 'returned'].map((st) => (
+                              <option key={st} value={st}>{st}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="p-3 font-bold text-brand-green">{formatINR(o.total_amount)}</td>
+                        <td className="p-3 flex flex-wrap gap-1.5">
+                          <button onClick={() => openInvoice(o.id)} className="px-2.5 py-1 rounded-lg bg-brand-ink text-white font-bold">
+                            Invoice
+                          </button>
+                          {waPhone && (
+                            <a
+                              href={`https://wa.me/${waPhone.startsWith('91') ? waPhone : `91${waPhone}`}?text=${encodeURIComponent(waText)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="px-2.5 py-1 rounded-lg bg-[#25D366] text-white font-bold"
+                            >
+                              WhatsApp
+                            </a>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 6. CRM, PET PROFILES & E-COMMERCE COUPONS */}
+      {tab === 'crm' && (
+        <div className="space-y-6">
+          <div className="grid md:grid-cols-3 gap-4">
+            <form onSubmit={createCustomer} className="bg-white rounded-3xl border border-slate-200 p-5 space-y-2.5 text-xs">
+              <h3 className="font-display font-bold text-sm">Add CRM Customer</h3>
+              <input required value={custName} onChange={(e) => setCustName(e.target.value)} placeholder="Customer Name" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <input required value={custPhone} onChange={(e) => setCustPhone(e.target.value)} placeholder="Phone (+91...)" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <button type="submit" className="w-full py-2 rounded-xl bg-brand-green text-white font-bold">Save Customer</button>
+            </form>
+
+            <form onSubmit={addPet} className="bg-white rounded-3xl border border-slate-200 p-5 space-y-2.5 text-xs">
+              <h3 className="font-display font-bold text-sm">Add Pet Profile</h3>
+              <select value={petCustId} onChange={(e) => setPetCustId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                {customers.map((c) => <option key={c.id} value={c.id}>{c.full_name} ({c.phone})</option>)}
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <input required value={petName} onChange={(e) => setPetName(e.target.value)} placeholder="Pet Name" className="px-3 py-2 rounded-xl border border-slate-200" />
+                <select value={petSpecies} onChange={(e) => setPetSpecies(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  <option value="dog">Dog</option>
+                  <option value="cat">Cat</option>
+                  <option value="bird">Bird</option>
+                </select>
+              </div>
+              <button type="submit" className="w-full py-2 rounded-xl bg-brand-blue text-white font-bold">Save Pet Profile</button>
+            </form>
+
+            <form onSubmit={createCoupon} className="bg-white rounded-3xl border border-slate-200 p-5 space-y-2.5 text-xs">
+              <h3 className="font-display font-bold text-sm">Create E-Commerce Coupon</h3>
+              <input required value={couponCode} onChange={(e) => setCouponCode(e.target.value)} placeholder="Code (e.g. VENKY15)" className="w-full px-3 py-2 rounded-xl border border-slate-200 uppercase" />
+              <input required type="number" min={1} max={80} value={couponVal} onChange={(e) => setCouponVal(Number(e.target.value))} placeholder="Discount %" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              <button type="submit" className="w-full py-2 rounded-xl bg-brand-orange text-white font-bold">Activate Coupon</button>
+            </form>
+          </div>
+
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
+            <h2 className="font-display font-bold text-base">Customer Profiles, Pet Records &amp; WhatsApp Outreach ({customers.length})</h2>
+            <div className="grid sm:grid-cols-2 gap-3 text-xs">
+              {customers.map((c) => {
+                const phoneClean = (c.phone || '').replace(/[^0-9]/g, '');
+                const waMsg = `Hi ${c.full_name}! Dr. Venky's Pet Store has fresh stock & offers ready for your pet. Use code VENKY10 at drvenkyspetstore.com or reply here to order!`;
+                return (
+                  <div key={c.id} className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-2">
+                    <div>
+                      <div className="flex justify-between font-bold text-slate-900">
+                        <span>{c.full_name}</span>
+                        <span className="text-brand-green">{formatINR(c.lifetime_value)} LTV</span>
+                      </div>
+                      <div className="text-slate-500 mt-0.5">{c.phone} • {c.order_count} orders • Segment: {c.segment}</div>
+                      {c.pets?.length > 0 && (
+                        <div className="mt-1.5 text-brand-blue font-semibold">
+                          Pets: {c.pets.map((p: any) => `${p.pet_name} (${p.species})`).join(', ')}
+                        </div>
+                      )}
+                    </div>
+                    {c.whatsapp_opt_in && phoneClean && (
+                      <a
+                        href={`https://wa.me/${phoneClean.startsWith('91') ? phoneClean : `91${phoneClean}`}?text=${encodeURIComponent(waMsg)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="w-fit px-3 py-1.5 rounded-full bg-[#25D366] text-white font-bold text-[11px]"
+                      >
+                        Send WhatsApp Reminder
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 7. 100% WEBSITE CMS & PAYMENT GATEWAY */}
+      {tab === 'cms' && (
+        <div className="grid md:grid-cols-2 gap-6">
+          <form onSubmit={saveRazorpayConfig} className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4 md:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display font-bold text-base text-slate-900">Razorpay Payment Gateway</h2>
+                <p className="text-xs text-slate-500">Configure Test or Live Razorpay credentials for server-verified online checkout.</p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
+                <input type="checkbox" checked={rzpEnabled} onChange={(e) => setRzpEnabled(e.target.checked)} className="w-4 h-4 accent-brand-green" />
+                <span>{rzpEnabled ? 'Gateway Enabled' : 'Gateway Disabled'}</span>
+              </label>
+            </div>
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">Environment Mode</label>
+                <select value={rzpMode} onChange={(e) => setRzpMode(e.target.value as any)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  <option value="test">Test Mode (Sandbox)</option>
+                  <option value="live">Live Mode (Production)</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">Razorpay Key ID</label>
+                <input value={rzpKeyId} onChange={(e) => setRzpKeyId(e.target.value)} placeholder="rzp_test_... or rzp_live_..." className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">Key Secret {rzpMasked ? `(Saved: ${rzpMasked})` : ''}</label>
+                <input type="password" value={rzpKeySecret} onChange={(e) => setRzpKeySecret(e.target.value)} placeholder={rzpMasked ? 'Leave blank to keep existing' : 'Enter Key Secret'} className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-600 block mb-1">Webhook Secret</label>
+                <input type="password" value={rzpWebhookSecret} onChange={(e) => setRzpWebhookSecret(e.target.value)} placeholder="Optional webhook secret" className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="text-[11px] text-slate-500">
+                Webhook URL: <code className="bg-slate-100 px-2 py-0.5 rounded">{API_BASE}/api/v1/orders/webhooks/razorpay</code>
+              </div>
+              <button type="submit" className="px-6 py-2.5 rounded-xl bg-brand-blue hover:bg-brand-blue-dark text-white text-xs font-bold">
+                Save Razorpay Settings
+              </button>
+            </div>
+          </form>
+
+          <form onSubmit={createBanner} className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3">
+            <h2 className="font-display font-bold text-base">Publish Storefront Hero Banner</h2>
+            <input required value={bannerTitle} onChange={(e) => setBannerTitle(e.target.value)} placeholder="Banner Headline" className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+            <input required value={bannerImg} onChange={(e) => setBannerImg(e.target.value)} placeholder="Image URL" className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+            <button type="submit" className="px-5 py-2.5 rounded-xl bg-brand-green text-white text-xs font-bold">Publish Banner</button>
+          </form>
+
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-2 text-xs">
+            <h2 className="font-display font-bold text-base">Active Storefront Settings &amp; Feeds</h2>
+            <div>Store: <strong>{cmsData?.settings?.store_name}</strong></div>
+            <div>Tax Registration Enabled: <strong>{cmsData?.settings?.tax_registration_enabled ? 'Yes' : 'No (Configurable)'}</strong></div>
+            <div>Free Shipping Above: <strong>{formatINR(cmsData?.settings?.free_shipping_threshold)}</strong></div>
+            <div>Razorpay Status: <strong>{rzpEnabled ? `Enabled (${rzpMode.toUpperCase()})` : 'Disabled'}</strong></div>
+            <a href={`${API_BASE}/api/v1/cms/merchant-feed.xml`} target="_blank" rel="noreferrer" className="inline-block text-brand-blue font-bold hover:underline pt-2">
+              Open Google Merchant Center XML Feed →
+            </a>
+          </div>
+        </div>
+      )}
+
+      {/* 8. RBAC & AUDIT */}
+      {tab === 'rbac' && (
+        <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
+          <h2 className="font-display font-bold text-base">Staff &amp; Role-Based Access Control ({users.length} users)</h2>
+          <div className="grid sm:grid-cols-2 gap-3 text-xs">
+            {users.map((u) => (
+              <div key={u.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex justify-between">
+                <div>
+                  <div className="font-bold text-slate-900">{u.full_name}</div>
+                  <div className="text-slate-500">{u.email}</div>
+                </div>
+                <div className="text-right">
+                  <span className="px-2.5 py-0.5 rounded-full bg-brand-blue-soft text-brand-blue font-bold">{u.roles?.join(', ')}</span>
+                  <div className="text-[11px] text-slate-500 mt-1">Max Disc: {u.max_discount_percent}%</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Printable Invoice Modal */}
+      {invoiceModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4">
+          <div className="bg-white rounded-3xl p-6 max-w-lg w-full space-y-4 text-xs">
+            <div className="flex justify-between items-start border-b border-slate-200 pb-3">
+              <div>
+                <div className="font-display font-bold text-lg text-slate-900">{invoiceModal.store?.store_name || "Dr. Venky's Pet Store"}</div>
+                <div className="text-slate-500">{invoiceModal.store?.address_line1}</div>
+                <div className="text-slate-500">Phone: {invoiceModal.store?.phone}</div>
+              </div>
+              <div className="text-right font-mono">
+                <div className="font-bold text-sm">INVOICE</div>
+                <div>{invoiceModal.order.invoice_number || invoiceModal.order.order_number}</div>
+                <div>{new Date(invoiceModal.order.created_at).toLocaleDateString('en-IN')}</div>
+              </div>
+            </div>
+            <div>
+              <strong>Billed To:</strong> {invoiceModal.order.customer_name || 'Walk-in'} ({invoiceModal.order.customer_phone || '-'})
+            </div>
+            <table className="w-full text-left border-t border-b border-slate-200">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500">
+                  <th className="py-2">Item</th>
+                  <th className="py-2">Qty</th>
+                  <th className="py-2 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invoiceModal.items.map((it: any) => (
+                  <tr key={it.id} className="border-b border-slate-100">
+                    <td className="py-1.5">{it.product_name} ({it.variant_name})</td>
+                    <td className="py-1.5">{it.quantity}</td>
+                    <td className="py-1.5 text-right font-bold">{formatINR(it.line_total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="flex justify-between font-extrabold text-base">
+              <span>Grand Total</span>
+              <span className="text-brand-green">{formatINR(invoiceModal.order.total_amount)}</span>
+            </div>
+            <div className="flex gap-2 no-print">
+              <button onClick={() => window.print()} className="flex-1 py-2.5 rounded-xl bg-brand-ink text-white font-bold">Print / Save PDF</button>
+              <button onClick={() => setInvoiceModal(null)} className="flex-1 py-2.5 rounded-xl border border-slate-200 font-bold">Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Purchase Order Modal */}
+      {poModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4">
+          <div className="bg-white rounded-3xl p-6 max-w-lg w-full space-y-4 text-xs">
+            <div className="flex justify-between border-b border-slate-200 pb-3">
+              <div>
+                <div className="font-display font-bold text-lg">PURCHASE ORDER</div>
+                <div className="font-mono font-bold">{poModal.purchaseOrder?.po_number}</div>
+              </div>
+              <div className="text-right">
+                <div className="font-bold">{poModal.purchaseOrder?.supplier_name}</div>
+                <div className="text-slate-500">{poModal.purchaseOrder?.supplier_phone}</div>
+              </div>
+            </div>
+            <table className="w-full text-left border-b border-slate-200">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500">
+                  <th className="py-2">SKU / Product</th>
+                  <th className="py-2">Qty</th>
+                  <th className="py-2 text-right">Unit Cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {poModal.items?.map((it: any) => (
+                  <tr key={it.id} className="border-b border-slate-100">
+                    <td className="py-1.5">{it.sku} — {it.product_name}</td>
+                    <td className="py-1.5">{it.ordered_qty}</td>
+                    <td className="py-1.5 text-right font-bold">{formatINR(it.unit_cost)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="flex justify-between font-extrabold text-base">
+              <span>Total PO Value</span>
+              <span>{formatINR(poModal.purchaseOrder?.total_amount)}</span>
+            </div>
+            <div className="flex gap-2 no-print">
+              <button onClick={() => window.print()} className="flex-1 py-2.5 rounded-xl bg-brand-ink text-white font-bold">Print / Save PDF</button>
+              <button onClick={() => setPoModal(null)} className="flex-1 py-2.5 rounded-xl border border-slate-200 font-bold">Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

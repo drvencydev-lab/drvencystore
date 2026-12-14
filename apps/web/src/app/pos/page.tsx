@@ -1,0 +1,619 @@
+'use client';
+
+import React, { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import {
+  Barcode,
+  CheckCircle2,
+  CreditCard,
+  DollarSign,
+  PauseCircle,
+  PlayCircle,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShoppingBag,
+  Trash2,
+  UserPlus,
+} from 'lucide-react';
+import { API_BASE, apiFetch, FAVICON_MARK_SRC, formatINR } from '@/lib/api';
+import { useStore } from '@/lib/store';
+
+interface PosCartItem {
+  variantId: string;
+  productName: string;
+  variantName: string;
+  sku: string;
+  unitPrice: number;
+  quantity: number;
+  discountPercent: number;
+}
+
+export default function PosPage() {
+  const { session, setSession } = useStore();
+  const [dash, setDash] = useState<any>(null);
+  const [products, setProducts] = useState<any[]>([]);
+  const [search, setSearch] = useState('');
+  const [barcode, setBarcode] = useState('');
+  const [cart, setCart] = useState<PosCartItem[]>([]);
+  const [heldBills, setHeldBills] = useState<any[]>([]);
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const [billDiscount, setBillDiscount] = useState(0);
+  const [deliveryCharge, setDeliveryCharge] = useState(0);
+  const [payMethod, setPayMethod] = useState<'cash' | 'upi' | 'debit_card' | 'credit_card' | 'split'>('upi');
+  const [splitCash, setSplitCash] = useState(0);
+  const [splitUpi, setSplitUpi] = useState(0);
+  const [receipt, setReceipt] = useState<any>(null);
+  const [shiftModal, setShiftModal] = useState<'open' | 'close' | null>(null);
+  const [shiftCash, setShiftCash] = useState(2000);
+  const [returnOrderId, setReturnOrderId] = useState('');
+  const [returnReason, setReturnReason] = useState('Customer exchange');
+  const [showReturn, setShowReturn] = useState(false);
+  const [showCashMove, setShowCashMove] = useState(false);
+  const [cashMoveType, setCashMoveType] = useState<'expense' | 'withdrawal' | 'deposit'>('expense');
+  const [cashMoveAmt, setCashMoveAmt] = useState(0);
+  const [cashMoveReason, setCashMoveReason] = useState('');
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [msg, setMsg] = useState('');
+  const barcodeRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const token = session?.token;
+
+  const loadPosData = async () => {
+    if (!token) return;
+    try {
+      const [d, p, h] = await Promise.all([
+        apiFetch('/api/v1/pos/dashboard', { token }),
+        apiFetch('/api/v1/catalog/products?limit=60', { token }),
+        apiFetch('/api/v1/pos/held-bills', { token }),
+      ]);
+      setDash(d);
+      setProducts(p.products || []);
+      setHeldBills(h.heldBills || []);
+    } catch (e: any) {
+      setMsg(e.message);
+    }
+  };
+
+  useEffect(() => {
+    loadPosData();
+  }, [token]);
+
+  // Real-time SSE sync across POS counters & online orders
+  useEffect(() => {
+    if (!token) return;
+    const es = new EventSource(`${API_BASE}/api/v1/events/stream`);
+    es.onopen = () => setLiveConnected(true);
+    es.onmessage = () => {
+      loadPosData();
+    };
+    es.onerror = () => setLiveConnected(false);
+    return () => es.close();
+  }, [token]);
+
+  // Counter Keyboard Shortcuts (F2 Search, F4 Hold, F8 Checkout, F9 Barcode)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'F2') { e.preventDefault(); searchRef.current?.focus(); }
+      if (e.key === 'F9') { e.preventDefault(); barcodeRef.current?.focus(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const quickLogin = async (email: string) => {
+    const res = await apiFetch('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password: 'Venky@2026' }),
+    });
+    setSession({ token: res.accessToken, user: res.user });
+  };
+
+  if (!session || !session.user.roles.some((r) => ['super_admin', 'business_owner', 'store_manager', 'cashier'].includes(r))) {
+    return (
+      <div className="max-w-md mx-auto px-4 py-16">
+        <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-4 shadow-sm">
+          <img src={FAVICON_MARK_SRC} alt="Dr. Venky's" className="w-14 h-14 mx-auto rounded-2xl" />
+          <h1 className="font-display text-2xl font-extrabold text-slate-900">Retail POS Counter Login</h1>
+          <p className="text-xs text-slate-500">Sign in with a Cashier, Store Manager, or Admin account to open the billing counter.</p>
+          <div className="space-y-2">
+            <button onClick={() => quickLogin('cashier@drvenkyspetstore.com')} className="w-full py-3 rounded-full bg-brand-green text-white font-bold text-sm">
+              Sign in as POS Cashier (Anitha Rao)
+            </button>
+            <button onClick={() => quickLogin('admin@drvenkyspetstore.com')} className="w-full py-3 rounded-full bg-brand-ink text-white font-bold text-sm">
+              Sign in as Owner / Super Admin
+            </button>
+          </div>
+          <Link href="/account" className="text-xs text-brand-blue hover:underline block">Or sign in manually →</Link>
+        </div>
+      </div>
+    );
+  }
+
+  const addVariantToCart = (v: any, productName: string) => {
+    const unitPrice = Number(v.sale_price ?? v.selling_price);
+    setCart((prev) => {
+      const idx = prev.findIndex((x) => x.variantId === v.id);
+      if (idx >= 0) {
+        return prev.map((x, i) => (i === idx ? { ...x, quantity: x.quantity + 1 } : x));
+      }
+      return [...prev, { variantId: v.id, productName, variantName: v.variant_name, sku: v.sku, unitPrice, quantity: 1, discountPercent: 0 }];
+    });
+  };
+
+  const handleBarcodeScan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!barcode.trim()) return;
+    try {
+      const res = await apiFetch(`/api/v1/catalog/barcode/${encodeURIComponent(barcode.trim())}`);
+      addVariantToCart(res.item, res.item.product_name);
+      setBarcode('');
+      setMsg('');
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  const subtotal = cart.reduce((s, i) => s + i.unitPrice * i.quantity * (1 - i.discountPercent / 100), 0);
+  const grandTotal = Math.max(0, Number((subtotal - billDiscount + deliveryCharge).toFixed(2)));
+
+  const handleHoldBill = async () => {
+    if (!cart.length) return;
+    await apiFetch('/api/v1/pos/held-bills', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        label: customerName || customerPhone || `Hold ${new Date().toLocaleTimeString()}`,
+        shiftId: dash?.activeShift?.id,
+        payload: { cart, customerName, customerPhone, billDiscount },
+      }),
+    });
+    setCart([]);
+    setCustomerName('');
+    setCustomerPhone('');
+    setBillDiscount(0);
+    loadPosData();
+  };
+
+  const resumeHeldBill = async (hb: any) => {
+    const p = hb.payload;
+    setCart(p.cart || []);
+    setCustomerName(p.customerName || '');
+    setCustomerPhone(p.customerPhone || '');
+    setBillDiscount(p.billDiscount || 0);
+    await apiFetch(`/api/v1/pos/held-bills/${hb.id}`, { method: 'DELETE', token });
+    loadPosData();
+  };
+
+  const handleCheckout = async () => {
+    if (!cart.length) return;
+    setMsg('');
+    try {
+      const payments =
+        payMethod === 'split'
+          ? [
+              ...(splitCash > 0 ? [{ method: 'cash', amount: splitCash }] : []),
+              ...(splitUpi > 0 ? [{ method: 'upi', amount: splitUpi }] : []),
+            ]
+          : [{ method: payMethod, amount: grandTotal }];
+
+      const res = await apiFetch('/api/v1/pos/checkout', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({
+          idempotencyKey: `pos-${Date.now()}`,
+          shiftId: dash?.activeShift?.id,
+          customerPhone: customerPhone.trim() || undefined,
+          customerName: customerName.trim() || undefined,
+          items: cart.map((c) => ({ variantId: c.variantId, quantity: c.quantity, discountPercent: c.discountPercent })),
+          discountAmount: billDiscount,
+          deliveryCharge,
+          payments,
+        }),
+      });
+      setReceipt(res);
+      setCart([]);
+      setBillDiscount(0);
+      setDeliveryCharge(0);
+      loadPosData();
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  const handleShiftSubmit = async () => {
+    if (shiftModal === 'open') {
+      await apiFetch('/api/v1/pos/shifts/open', { method: 'POST', token, body: JSON.stringify({ openingCash: shiftCash }) });
+    } else if (shiftModal === 'close' && dash?.activeShift?.id) {
+      await apiFetch(`/api/v1/pos/shifts/${dash.activeShift.id}/close`, { method: 'POST', token, body: JSON.stringify({ actualCash: shiftCash }) });
+    }
+    setShiftModal(null);
+    loadPosData();
+  };
+
+  const handleCashMovement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dash?.activeShift?.id) return;
+    try {
+      await apiFetch(`/api/v1/pos/shifts/${dash.activeShift.id}/cash-movement`, {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ movementType: cashMoveType, amount: cashMoveAmt, reason: cashMoveReason }),
+      });
+      setShowCashMove(false);
+      setCashMoveAmt(0);
+      setCashMoveReason('');
+      loadPosData();
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  const reprintBill = async (orderId: string) => {
+    try {
+      const res = await apiFetch(`/api/v1/pos/bills/${orderId}`, { token });
+      setReceipt(res);
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  const handleReturnSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await apiFetch('/api/v1/pos/returns', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ orderId: returnOrderId, returnType: 'return', reason: returnReason, refundAmount: 0, refundMethod: 'cash', restockInventory: true }),
+      });
+      setMsg(`Return ${res.returnRecord.return_number} processed & stock restocked.`);
+      setShowReturn(false);
+      loadPosData();
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  const filteredProducts = products.filter((p) =>
+    !search.trim() ? true : p.name.toLowerCase().includes(search.toLowerCase()) || p.sku.toLowerCase().includes(search.toLowerCase()),
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-100 p-3 md:p-5 space-y-4">
+      {/* Top POS Dashboard Strip */}
+      <div className="bg-brand-ink text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 no-print">
+        <div className="flex items-center gap-3">
+          <img src={FAVICON_MARK_SRC} alt="" className="w-9 h-9 rounded-xl bg-white p-0.5" />
+          <div>
+            <div className="font-display font-bold text-base flex items-center gap-2">
+              Dr. Venky&apos;s Retail POS
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${liveConnected ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
+                {liveConnected ? '● Live Sync' : '○ Connecting'}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-300">
+              Cashier: {dash?.currentCashier || session.user.fullName} •{' '}
+              {dash?.activeShift ? `Shift Open (Expected Cash: ${formatINR(dash.activeShift.expected_cash)})` : 'No Active Shift'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs">
+          <div className="px-3 py-1.5 rounded-xl bg-white/10">Today: <strong>{formatINR(dash?.kpis?.todays_sales)}</strong></div>
+          <div className="px-3 py-1.5 rounded-xl bg-white/10">Bills: <strong>{dash?.kpis?.total_transactions || 0}</strong></div>
+          <div className="px-3 py-1.5 rounded-xl bg-white/10">Cash: <strong>{formatINR(dash?.collections?.cash)}</strong></div>
+          <div className="px-3 py-1.5 rounded-xl bg-white/10">UPI: <strong>{formatINR(dash?.collections?.upi)}</strong></div>
+          <div className="px-3 py-1.5 rounded-xl bg-white/10">Card: <strong>{formatINR(dash?.collections?.card)}</strong></div>
+
+          {!dash?.activeShift ? (
+            <button onClick={() => setShiftModal('open')} className="px-3.5 py-2 rounded-xl bg-brand-green font-bold">Open Shift</button>
+          ) : (
+            <>
+              <button onClick={() => setShowCashMove(!showCashMove)} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 font-semibold">
+                Cash In/Out
+              </button>
+              <button onClick={() => { setShiftCash(Number(dash.activeShift.expected_cash)); setShiftModal('close'); }} className="px-3.5 py-2 rounded-xl bg-brand-orange font-bold">
+                Close Shift
+              </button>
+            </>
+          )}
+          <button onClick={() => setShowReturn(!showReturn)} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 inline-flex items-center gap-1">
+            <RotateCcw className="w-3.5 h-3.5" /> Return
+          </button>
+          <button onClick={loadPosData} className="p-2 rounded-xl bg-white/10 hover:bg-white/20"><RefreshCw className="w-4 h-4" /></button>
+        </div>
+      </div>
+
+      {msg && <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-900 no-print">{msg}</div>}
+
+      {/* Main Counter Grid */}
+      <div className="grid lg:grid-cols-12 gap-4 no-print">
+        {/* Left: Barcode + Search + Product Grid */}
+        <div className="lg:col-span-7 space-y-3">
+          <div className="bg-white rounded-2xl border border-slate-200 p-3 grid sm:grid-cols-2 gap-2.5">
+            <form onSubmit={handleBarcodeScan} className="relative">
+              <Barcode className="w-4 h-4 text-brand-green absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                ref={barcodeRef}
+                value={barcode}
+                onChange={(e) => setBarcode(e.target.value)}
+                placeholder="Scan Barcode or Enter SKU + Enter"
+                className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-emerald-50/70 border border-brand-green/30 text-sm font-mono focus:outline-none"
+              />
+            </form>
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                ref={searchRef}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search products (F2)..."
+                className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[58vh] overflow-y-auto pr-1">
+            {filteredProducts.map((p) => {
+              const variants = p.variants || [];
+              if (!variants.length) return null;
+              const v0 = variants[0];
+              const avail0 = Number(v0.stock_on_hand - v0.stock_reserved);
+              return (
+                <div
+                  key={p.id}
+                  className="bg-white rounded-2xl border border-slate-200 p-3 hover:border-brand-green hover:shadow-md transition flex flex-col justify-between min-h-[130px]"
+                >
+                  <button
+                    type="button"
+                    disabled={avail0 <= 0}
+                    onClick={() => addVariantToCart(v0, p.name)}
+                    className="text-left disabled:opacity-50"
+                  >
+                    <div className="text-[10px] font-mono text-slate-400">{v0.sku} • Stock: {avail0}</div>
+                    <div className="font-display font-bold text-xs text-slate-900 line-clamp-2 mt-0.5">{p.name}</div>
+                  </button>
+                  <div className="mt-2 space-y-1.5">
+                    {variants.length > 1 ? (
+                      <div className="flex flex-wrap gap-1">
+                        {variants.map((vr: any) => (
+                          <button
+                            key={vr.id}
+                            type="button"
+                            disabled={vr.stock_on_hand - vr.stock_reserved <= 0}
+                            onClick={() => addVariantToCart(vr, p.name)}
+                            className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-brand-green hover:text-white text-[10px] font-bold transition"
+                          >
+                            {vr.size_label || vr.variant_name} • {formatINR(vr.sale_price ?? vr.selling_price)}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={avail0 <= 0}
+                        onClick={() => addVariantToCart(v0, p.name)}
+                        className="w-full text-left text-sm font-extrabold text-brand-green tabular-nums"
+                      >
+                        {formatINR(v0.sale_price ?? v0.selling_price)}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {dash?.recentBills?.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-3">
+              <div className="text-xs font-bold text-slate-700 mb-2">Recent Counter Bills (1-Click Reprint)</div>
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                {dash.recentBills.slice(0, 6).map((b: any) => (
+                  <button
+                    key={b.id}
+                    onClick={() => reprintBill(b.id)}
+                    className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 hover:border-brand-green text-[11px] font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                  >
+                    <Printer className="w-3 h-3 text-slate-500" />
+                    <span className="font-mono">{b.invoice_number}</span>
+                    <span className="font-bold text-brand-green">{formatINR(b.total_amount)}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {heldBills.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-3">
+              <div className="text-xs font-bold text-slate-700 mb-2">Held Bills ({heldBills.length})</div>
+              <div className="flex flex-wrap gap-2">
+                {heldBills.map((hb) => (
+                  <button key={hb.id} onClick={() => resumeHeldBill(hb)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900">
+                    <PlayCircle className="w-3.5 h-3.5" /> {hb.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Billing Cart & Payment */}
+        <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 flex flex-col justify-between space-y-4">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
+                <ShoppingBag className="w-4 h-4 text-brand-green" /> Current Bill ({cart.length})
+              </h2>
+              <div className="flex gap-1.5">
+                <button onClick={handleHoldBill} disabled={!cart.length} className="px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 text-xs font-semibold inline-flex items-center gap-1">
+                  <PauseCircle className="w-3.5 h-3.5" /> Hold
+                </button>
+                <button onClick={() => setCart([])} disabled={!cart.length} className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold">
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} placeholder="Customer Phone" className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+              <div className="relative">
+                <UserPlus className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="Customer Name" className="w-full pl-8 pr-2 py-2 rounded-xl border border-slate-200 text-xs" />
+              </div>
+            </div>
+
+            <div className="space-y-2 max-h-60 overflow-y-auto divide-y divide-slate-100">
+              {cart.map((item) => (
+                <div key={item.variantId} className="pt-2 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold text-slate-900 truncate">{item.productName}</div>
+                    <div className="text-[11px] text-slate-500">{item.variantName} • {formatINR(item.unitPrice)}</div>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button onClick={() => setCart((p) => p.map((x) => x.variantId === item.variantId ? { ...x, quantity: Math.max(1, x.quantity - 1) } : x))} className="w-6 h-6 rounded bg-slate-100 font-bold">-</button>
+                    <span className="w-6 text-center font-bold">{item.quantity}</span>
+                    <button onClick={() => setCart((p) => p.map((x) => x.variantId === item.variantId ? { ...x, quantity: x.quantity + 1 } : x))} className="w-6 h-6 rounded bg-slate-100 font-bold">+</button>
+                  </div>
+                  <div className="font-bold tabular-nums w-16 text-right">{formatINR(item.unitPrice * item.quantity)}</div>
+                  <button onClick={() => setCart((p) => p.filter((x) => x.variantId !== item.variantId))} className="text-slate-400 hover:text-rose-600"><Trash2 className="w-3.5 h-3.5" /></button>
+                </div>
+              ))}
+              {cart.length === 0 && <p className="text-center text-xs text-slate-400 py-8">Scan a barcode or tap a product to start billing.</p>}
+            </div>
+          </div>
+
+          <div className="border-t border-slate-200 pt-3 space-y-3">
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <label className="block">
+                <span className="text-slate-500">Bill Discount (₹)</span>
+                <input type="number" min={0} value={billDiscount} onChange={(e) => setBillDiscount(Number(e.target.value))} className="w-full mt-1 px-2.5 py-1.5 rounded-lg border border-slate-200" />
+              </label>
+              <label className="block">
+                <span className="text-slate-500">Delivery Charge (₹)</span>
+                <input type="number" min={0} value={deliveryCharge} onChange={(e) => setDeliveryCharge(Number(e.target.value))} className="w-full mt-1 px-2.5 py-1.5 rounded-lg border border-slate-200" />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 text-xs">
+              {(['upi', 'cash', 'debit_card', 'credit_card', 'split'] as const).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => setPayMethod(m)}
+                  className={`px-3 py-1.5 rounded-xl font-bold uppercase border ${payMethod === m ? 'bg-brand-blue text-white border-brand-blue' : 'bg-slate-50 text-slate-700 border-slate-200'}`}
+                >
+                  {m.replace('_', ' ')}
+                </button>
+              ))}
+            </div>
+
+            {payMethod === 'split' && (
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <input type="number" value={splitCash} onChange={(e) => setSplitCash(Number(e.target.value))} placeholder="Cash ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
+                <input type="number" value={splitUpi} onChange={(e) => setSplitUpi(Number(e.target.value))} placeholder="UPI ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+            )}
+
+            <div className="flex items-center justify-between text-xl font-extrabold text-slate-900">
+              <span>Grand Total</span>
+              <span className="text-brand-green tabular-nums">{formatINR(grandTotal)}</span>
+            </div>
+
+            <button
+              disabled={!cart.length}
+              onClick={handleCheckout}
+              className="w-full py-3.5 rounded-2xl bg-brand-green hover:bg-brand-green-dark disabled:bg-slate-300 text-white font-bold text-sm shadow-lg inline-flex items-center justify-center gap-2"
+            >
+              <CreditCard className="w-4 h-4" /> Complete Sale &amp; Print Receipt
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Shift Modal */}
+      {shiftModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4 no-print">
+          <div className="bg-white rounded-3xl p-6 max-w-sm w-full space-y-4">
+            <h3 className="font-display font-bold text-lg">{shiftModal === 'open' ? 'Open Cash Register Shift' : 'Close & Reconcile Shift'}</h3>
+            <label className="block text-xs text-slate-600">
+              {shiftModal === 'open' ? 'Opening Cash Balance (₹)' : 'Actual Counted Cash (₹)'}
+              <input type="number" value={shiftCash} onChange={(e) => setShiftCash(Number(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+            </label>
+            <div className="flex gap-2">
+              <button onClick={() => setShiftModal(null)} className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
+              <button onClick={handleShiftSubmit} className="flex-1 py-2.5 rounded-xl bg-brand-green text-white text-xs font-bold">Confirm</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cash Movement Modal */}
+      {showCashMove && (
+        <form onSubmit={handleCashMovement} className="bg-white rounded-2xl border border-slate-200 p-4 max-w-lg space-y-3 no-print">
+          <h3 className="font-display font-bold text-sm">Record Cash Register Movement</h3>
+          <div className="grid grid-cols-2 gap-2">
+            <select value={cashMoveType} onChange={(e) => setCashMoveType(e.target.value as any)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs">
+              <option value="expense">Petty Cash Expense</option>
+              <option value="withdrawal">Owner Withdrawal</option>
+              <option value="deposit">Cash Deposit</option>
+            </select>
+            <input required type="number" min={1} value={cashMoveAmt} onChange={(e) => setCashMoveAmt(Number(e.target.value))} placeholder="Amount ₹" className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+          </div>
+          <input required value={cashMoveReason} onChange={(e) => setCashMoveReason(e.target.value)} placeholder="Reason (e.g. Courier tip, Bank deposit)" className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setShowCashMove(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
+            <button type="submit" className="px-4 py-2 rounded-xl bg-brand-green text-white text-xs font-bold">Save Movement</button>
+          </div>
+        </form>
+      )}
+
+      {/* Return Modal */}
+      {showReturn && (
+        <form onSubmit={handleReturnSubmit} className="bg-white rounded-2xl border border-slate-200 p-4 max-w-lg space-y-3 no-print">
+          <h3 className="font-display font-bold text-sm">Process Sales Return / Exchange</h3>
+          <input required value={returnOrderId} onChange={(e) => setReturnOrderId(e.target.value)} placeholder="Order UUID" className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+          <input required value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="Return reason" className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+          <button type="submit" className="px-4 py-2 rounded-xl bg-brand-orange text-white text-xs font-bold">Submit Return &amp; Restock</button>
+        </form>
+      )}
+
+      {/* Printable Thermal / A4 Receipt */}
+      {receipt && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4">
+          <div className="bg-white rounded-2xl p-6 max-w-sm w-full space-y-3 text-xs font-mono">
+            <div className="text-center border-b border-dashed border-slate-300 pb-3">
+              <div className="font-bold text-sm">{receipt.store?.store_name || "Dr. Venky's Pet Store"}</div>
+              <div>{receipt.store?.address_line1 || 'Sun City, Hydershakote, Hyderabad'}</div>
+              <div>Ph: {receipt.store?.phone || '+91 73860 90707'}</div>
+              <div className="mt-1 font-bold">INVOICE: {receipt.order.invoice_number}</div>
+              <div>Date: {new Date(receipt.order.created_at).toLocaleString('en-IN')}</div>
+            </div>
+            <div className="space-y-1 border-b border-dashed border-slate-300 pb-2">
+              {receipt.items?.map((it: any, idx: number) => (
+                <div key={idx} className="flex justify-between">
+                  <span className="truncate pr-2">{it.productName} x{it.quantity}</span>
+                  <span>{formatINR(it.lineTotal)}</span>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-between font-bold text-sm">
+              <span>TOTAL</span>
+              <span>{formatINR(receipt.order.total_amount)}</span>
+            </div>
+            <div className="text-center text-[10px] text-slate-500">Thank you for shopping at Dr. Venky&apos;s Pet Store!</div>
+            <div className="flex gap-2 pt-2 no-print">
+              <button onClick={() => window.print()} className="flex-1 py-2 rounded-xl bg-brand-ink text-white font-sans font-bold inline-flex items-center justify-center gap-1">
+                <Printer className="w-3.5 h-3.5" /> Print
+              </button>
+              <button onClick={() => setReceipt(null)} className="flex-1 py-2 rounded-xl bg-brand-green text-white font-sans font-bold inline-flex items-center justify-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
