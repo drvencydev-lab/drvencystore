@@ -26,7 +26,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy, DbClient 
       });
       await this.pool.query('SELECT 1');
     } else {
-      const dataDir = process.env.PGLITE_DATA_DIR || path.resolve(process.cwd(), 'data/pgdata');
+      const defaultDir = process.env.VERCEL ? '/tmp/pgdata' : path.resolve(process.cwd(), 'data/pgdata');
+      const dataDir = process.env.PGLITE_DATA_DIR || defaultDir;
       fs.mkdirSync(dataDir, { recursive: true });
       this.logger.log(`Booting embedded PostgreSQL (PGlite) at ${dataDir}...`);
       this.pglite = new PGlite(dataDir);
@@ -116,8 +117,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy, DbClient 
       `);
       // Sync genuine per-product images only (do not pad single-image products with other products' images)
       await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1794985042107_354062.webp","https://drvenkys.b-cdn.net/uploads/products/1794985042744_121957.webp"]'::jsonb WHERE sku = 'DV-1001'`);
-      await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1793797451458_228701.webp"]'::jsonb WHERE sku = 'DV-1002'`);
-      await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1793797451458_228701.webp"]'::jsonb WHERE sku = 'DV-1003'`);
+      await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1794985042107_354062.webp"]'::jsonb WHERE sku = 'DV-1002'`);
+      await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1794985042744_121957.webp"]'::jsonb WHERE sku = 'DV-1003'`);
       await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1787119446384_176454.webp","https://drvenkys.b-cdn.net/uploads/products/1787119446950_569645.webp"]'::jsonb WHERE sku = 'DV-1004'`);
       await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1784202797495_167275.webp","https://drvenkys.b-cdn.net/uploads/products/1784202798193_950240.webp"]'::jsonb WHERE sku = 'DV-1005'`);
       await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1782213595364_668287.webp","https://drvenkys.b-cdn.net/uploads/products/1782213596089_23066.webp"]'::jsonb WHERE sku = 'DV-1006'`);

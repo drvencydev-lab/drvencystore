@@ -421,7 +421,7 @@ export default function AdminDashboardPage() {
               <button type="submit" className="px-5 py-2 rounded-xl bg-brand-green text-white text-xs font-bold">+ Add Product</button>
             </form>
             <a
-              href={`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/api/v1/catalog/export/csv`}
+              href={`${API_BASE}/api/v1/catalog/export/csv`}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-blue-soft text-brand-blue text-xs font-bold"
             >
               <FileSpreadsheet className="w-4 h-4" /> Export CSV
@@ -757,7 +757,7 @@ export default function AdminDashboardPage() {
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="text-[11px] text-slate-500">
-                Webhook URL: <code className="bg-slate-100 px-2 py-0.5 rounded">{API_BASE}/api/v1/orders/webhooks/razorpay</code>
+                Webhook URL: <code className="bg-slate-100 px-2 py-0.5 rounded">{API_BASE || (typeof window !== 'undefined' ? window.location.origin : '')}/api/v1/orders/webhooks/razorpay</code>
               </div>
               <button type="submit" className="px-6 py-2.5 rounded-xl bg-brand-blue hover:bg-brand-blue-dark text-white text-xs font-bold">
                 Save Razorpay Settings

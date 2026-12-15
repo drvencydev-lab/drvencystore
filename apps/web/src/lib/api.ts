@@ -1,4 +1,4 @@
-export const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+export const API_BASE = process.env.NEXT_PUBLIC_API_URL || '';
 
 export const LOGO_FULL_SRC = '/brand/logo-full.jpg';
 export const FAVICON_MARK_SRC = '/brand/favicon-mark.png';

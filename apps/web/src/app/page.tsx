@@ -61,7 +61,7 @@ export default function HomePage() {
       subtitle: 'Labrador, Golden, Maxi & Hypoallergenic',
       cta: 'Shop Vet Diets',
       href: '/veterinary-diets',
-      image: 'https://drvenkys.b-cdn.net/uploads/products/1793797451458_228701.webp',
+      image: 'https://drvenkys.b-cdn.net/uploads/products/1794985042107_354062.webp',
       bg: 'from-sky-50 via-white to-emerald-50',
     },
     {
@@ -357,7 +357,7 @@ export default function HomePage() {
             <PawPrint className="w-24 h-24 text-slate-900/[0.06] absolute -top-4 left-1/3 -rotate-12 pointer-events-none" />
             <PawPrint className="w-20 h-20 text-slate-900/[0.05] absolute -bottom-4 left-6 rotate-12 pointer-events-none" />
             <img
-              src="https://drvenkys.b-cdn.net/uploads/products/1793797451458_228701.webp"
+              src="https://drvenkys.b-cdn.net/uploads/products/1794985042107_354062.webp"
               alt="Premium Dog Food"
               className="w-28 h-28 object-contain absolute right-3 bottom-3 opacity-85 group-hover:scale-105 transition-transform duration-300 pointer-events-none drop-shadow-md rounded-xl"
             />
@@ -644,7 +644,7 @@ export default function HomePage() {
                 name: 'Dog Food',
                 sub: 'Breed & Puppy',
                 pet: 'dog',
-                img: 'https://drvenkys.b-cdn.net/uploads/products/1793797451458_228701.webp',
+                img: 'https://drvenkys.b-cdn.net/uploads/products/1794985042107_354062.webp',
                 ring: 'bg-sky-50 group-hover:ring-brand-blue/40',
               },
               {
@@ -668,7 +668,7 @@ export default function HomePage() {
                 name: 'Vet Diets',
                 sub: 'Clinical Care',
                 pet: 'all',
-                img: 'https://drvenkys.b-cdn.net/uploads/products/1793797451458_228701.webp',
+                img: 'https://drvenkys.b-cdn.net/uploads/products/1794985042107_354062.webp',
                 ring: 'bg-teal-50 group-hover:ring-teal-500/40',
               },
               {
@@ -915,7 +915,7 @@ export default function HomePage() {
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <div className="rounded-3xl overflow-hidden bg-slate-100 aspect-square">
-            <img src="https://drvenkys.b-cdn.net/uploads/products/1793797451458_228701.webp" alt="Community" className="w-full h-full object-cover" />
+            <img src="https://drvenkys.b-cdn.net/uploads/products/1794985042107_354062.webp" alt="Community" className="w-full h-full object-cover" />
           </div>
           <div className="relative overflow-hidden rounded-3xl bg-[#0B6B44] text-white p-6 flex flex-col justify-between aspect-square">
             <PawPrint className="w-24 h-24 text-white/[0.07] absolute -top-4 -right-4 -rotate-12 pointer-events-none" />
@@ -930,7 +930,7 @@ export default function HomePage() {
             <img src="https://drvenkys.b-cdn.net/uploads/products/1792321381941_901565.webp" alt="Community" className="w-full h-full object-cover" />
           </div>
           <div className="rounded-3xl overflow-hidden bg-slate-100 aspect-square">
-            <img src="https://drvenkys.b-cdn.net/uploads/products/1795773104188_978243.webp" alt="Community" className="w-full h-full object-cover" />
+            <img src="https://drvenkys.b-cdn.net/uploads/products/1771479683253_772298.webp" alt="Community" className="w-full h-full object-cover" />
           </div>
         </div>
       </section>
