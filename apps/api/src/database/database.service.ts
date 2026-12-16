@@ -136,6 +136,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy, DbClient 
     }
 
     const candidates = [
+      path.resolve(__dirname, 'migrations'),
+      path.resolve(process.cwd(), 'dist/database/migrations'),
+      path.resolve(process.cwd(), 'src/database/migrations'),
       path.resolve(process.cwd(), '../../supabase/migrations'),
       path.resolve(process.cwd(), 'supabase/migrations'),
     ];
