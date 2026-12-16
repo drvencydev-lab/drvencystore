@@ -311,13 +311,58 @@ export class OrdersController {
   @Post(':id/cancel')
   async cancelOrder(@Param('id') id: string) {
     return this.db.transaction(async (tx) => {
+      const existingRes = await tx.query(`SELECT * FROM orders WHERE id = $1 FOR UPDATE`, [id]);
+      const existing = existingRes.rows[0];
+      if (!existing) throw new NotFoundException('Order not found');
+      if (existing.status === 'cancelled') {
+        return { order: existing, restocked: false };
+      }
+
       await tx.query(`SELECT release_order_reservations($1)`, [id]);
+
+      // Restock committed online deductions (e.g. COD / paid orders) idempotently
+      const committedRes = await tx.query(
+        `SELECT COUNT(*)::int AS cnt FROM stock_movements WHERE reference_type = 'order' AND reference_id = $1 AND movement_type = 'sale_online'`,
+        [id],
+      );
+      const alreadyRestockedRes = await tx.query(
+        `SELECT COUNT(*)::int AS cnt FROM stock_movements WHERE reference_type = 'order' AND reference_id = $1 AND movement_type = 'return_restock'`,
+        [id],
+      );
+
+      let restocked = false;
+      if ((committedRes.rows[0]?.cnt ?? 0) > 0 && (alreadyRestockedRes.rows[0]?.cnt ?? 0) === 0) {
+        const itemsRes = await tx.query(`SELECT variant_id, quantity FROM order_items WHERE order_id = $1`, [id]);
+        for (const it of itemsRes.rows) {
+          const updVar = await tx.query(
+            `UPDATE product_variants SET stock_on_hand = stock_on_hand + $2 WHERE id = $1 RETURNING stock_on_hand`,
+            [it.variant_id, it.quantity],
+          );
+          const newBalance = updVar.rows[0]?.stock_on_hand ?? 0;
+          await tx.query(
+            `UPDATE inventory_batches
+             SET available_qty = available_qty + $2, status = 'active'
+             WHERE id = (
+               SELECT id FROM inventory_batches
+               WHERE variant_id = $1
+               ORDER BY received_at DESC LIMIT 1
+             )`,
+            [it.variant_id, it.quantity],
+          );
+          await tx.query(
+            `INSERT INTO stock_movements (variant_id, movement_type, quantity_delta, balance_after, reference_type, reference_id, notes)
+             VALUES ($1, 'return_restock', $2, $3, 'order', $4, 'Auto-restocked on order cancellation')`,
+            [it.variant_id, it.quantity, newBalance, id],
+          );
+        }
+        restocked = itemsRes.rows.length > 0;
+      }
+
       const { rows } = await tx.query(
         `UPDATE orders SET status = 'cancelled', updated_at = NOW() WHERE id = $1 RETURNING *`,
         [id],
       );
-      if (!rows[0]) throw new NotFoundException('Order not found');
-      return { order: rows[0] };
+      return { order: rows[0], restocked };
     });
   }
 

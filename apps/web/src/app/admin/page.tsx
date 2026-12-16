@@ -39,6 +39,14 @@ export default function AdminDashboardPage() {
   const [orders, setOrders] = useState<any[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
+  const [rolesList, setRolesList] = useState<any[]>([]);
+  const [newStaffName, setNewStaffName] = useState('');
+  const [newStaffEmail, setNewStaffEmail] = useState('');
+  const [newStaffPhone, setNewStaffPhone] = useState('');
+  const [newStaffPassword, setNewStaffPassword] = useState('');
+  const [newStaffRole, setNewStaffRole] = useState('cashier');
+  const [newStaffDiscount, setNewStaffDiscount] = useState(5);
+  const [rbacSaving, setRbacSaving] = useState(false);
   const [cmsData, setCmsData] = useState<any>(null);
   const [bannerTitle, setBannerTitle] = useState('');
   const [bannerImg, setBannerImg] = useState('https://drvenkys.b-cdn.net/uploads/carousels/1769271857826_750723.webp');
@@ -87,7 +95,7 @@ export default function AdminDashboardPage() {
   const loadAll = async () => {
     if (!token || !hasAdminRole) return;
     try {
-      const [ov, pr, inv, bat, sup, po, ord, cust, usr, cms] = await Promise.all([
+      const [ov, pr, inv, bat, sup, po, ord, cust, usr, rls, cms] = await Promise.all([
         apiFetch('/api/v1/analytics/overview', { token }).catch(() => null),
         apiFetch('/api/v1/catalog/products?limit=100&includeAll=true', { token }).catch(() => ({ products: [] })),
         apiFetch('/api/v1/inventory/summary', { token }).catch(() => null),
@@ -97,6 +105,7 @@ export default function AdminDashboardPage() {
         apiFetch('/api/v1/orders', { token }).catch(() => ({ orders: [] })),
         apiFetch('/api/v1/crm/customers', { token }).catch(() => ({ customers: [] })),
         apiFetch('/api/v1/auth/users', { token }).catch(() => ({ users: [] })),
+        apiFetch('/api/v1/auth/roles', { token }).catch(() => ({ roles: [] })),
         apiFetch('/api/v1/cms/bootstrap').catch(() => null),
         apiFetch('/api/v1/cms/payment-config', { token }).catch(() => null),
       ]);
@@ -109,6 +118,7 @@ export default function AdminDashboardPage() {
       setOrders(ord.orders || []);
       setCustomers(cust.customers || []);
       setUsers(usr.users || []);
+      setRolesList(rls.roles || []);
       setCmsData(cms);
       if (!poSupplierId && sup.suppliers?.[0]?.id) setPoSupplierId(sup.suppliers[0].id);
       if (!poVariantId && pr.products?.[0]?.variants?.[0]?.id) setPoVariantId(pr.products[0].variants[0].id);
@@ -787,21 +797,148 @@ export default function AdminDashboardPage() {
 
       {/* 8. RBAC & AUDIT */}
       {tab === 'rbac' && (
-        <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
-          <h2 className="font-display font-bold text-base">Staff &amp; Role-Based Access Control ({users.length} users)</h2>
-          <div className="grid sm:grid-cols-2 gap-3 text-xs">
-            {users.map((u) => (
-              <div key={u.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex justify-between">
-                <div>
-                  <div className="font-bold text-slate-900">{u.full_name}</div>
-                  <div className="text-slate-500">{u.email}</div>
-                </div>
-                <div className="text-right">
-                  <span className="px-2.5 py-0.5 rounded-full bg-brand-blue-soft text-brand-blue font-bold">{u.roles?.join(', ')}</span>
-                  <div className="text-[11px] text-slate-500 mt-1">Max Disc: {u.max_discount_percent}%</div>
-                </div>
-              </div>
-            ))}
+        <div className="space-y-6">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!newStaffName.trim() || !newStaffEmail.trim() || newStaffPassword.length < 6) {
+                setStatusMsg('Name, valid email, and password (min 6 chars) are required.');
+                return;
+              }
+              setRbacSaving(true);
+              try {
+                await apiFetch('/api/v1/auth/users', {
+                  method: 'POST',
+                  token,
+                  body: JSON.stringify({
+                    fullName: newStaffName.trim(),
+                    email: newStaffEmail.trim(),
+                    phone: newStaffPhone.trim() || undefined,
+                    password: newStaffPassword,
+                    roleSlug: newStaffRole,
+                    maxDiscountPercent: Number(newStaffDiscount || 0),
+                  }),
+                });
+                setNewStaffName('');
+                setNewStaffEmail('');
+                setNewStaffPhone('');
+                setNewStaffPassword('');
+                setStatusMsg('Staff user created successfully!');
+                await loadAll();
+              } catch (err: any) {
+                setStatusMsg(`Failed to create user: ${err.message}`);
+              } finally {
+                setRbacSaving(false);
+              }
+            }}
+            className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4"
+          >
+            <h2 className="font-display font-bold text-base">Create Staff / User Account</h2>
+            <div className="grid sm:grid-cols-3 gap-3 text-xs">
+              <input required value={newStaffName} onChange={(e) => setNewStaffName(e.target.value)} placeholder="Full Name" className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input required type="email" value={newStaffEmail} onChange={(e) => setNewStaffEmail(e.target.value)} placeholder="Email Address" className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input value={newStaffPhone} onChange={(e) => setNewStaffPhone(e.target.value)} placeholder="Phone (optional)" className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input required minLength={6} type="password" value={newStaffPassword} onChange={(e) => setNewStaffPassword(e.target.value)} placeholder="Password (min 6 chars)" className="px-3 py-2 rounded-xl border border-slate-200" />
+              <select value={newStaffRole} onChange={(e) => setNewStaffRole(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                {(rolesList.length ? rolesList : [
+                  { slug: 'super_admin', name: 'Super Admin' },
+                  { slug: 'business_owner', name: 'Business Owner' },
+                  { slug: 'store_manager', name: 'Store Manager' },
+                  { slug: 'cashier', name: 'Cashier' },
+                  { slug: 'inventory_manager', name: 'Inventory Manager' },
+                  { slug: 'purchase_manager', name: 'Purchase Manager' },
+                  { slug: 'order_manager', name: 'Order Manager' },
+                  { slug: 'marketing_manager', name: 'Marketing Manager' },
+                  { slug: 'accountant', name: 'Accountant' },
+                  { slug: 'customer', name: 'Customer' },
+                ]).map((r) => (
+                  <option key={r.slug} value={r.slug}>{r.name} ({r.slug})</option>
+                ))}
+              </select>
+              <input type="number" min={0} max={100} value={newStaffDiscount} onChange={(e) => setNewStaffDiscount(Number(e.target.value))} placeholder="Max Discount %" className="px-3 py-2 rounded-xl border border-slate-200" />
+            </div>
+            <button disabled={rbacSaving} type="submit" className="px-5 py-2.5 rounded-full bg-brand-green text-white text-xs font-bold disabled:opacity-50">
+              {rbacSaving ? 'Creating...' : '+ Create User'}
+            </button>
+          </form>
+
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
+            <h2 className="font-display font-bold text-base">Staff &amp; Role-Based Access Control ({users.length} users)</h2>
+            <div className="grid sm:grid-cols-2 gap-3 text-xs">
+              {users.map((u) => {
+                const currentRole = u.roles?.[0] || 'customer';
+                return (
+                  <div key={u.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="flex justify-between items-start gap-2">
+                      <div>
+                        <div className="font-bold text-slate-900 flex items-center gap-2">
+                          {u.full_name}
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${u.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
+                            {u.is_active ? 'Active' : 'Disabled'}
+                          </span>
+                        </div>
+                        <div className="text-slate-500">{u.email}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await apiFetch(`/api/v1/auth/users/${u.id}/role`, {
+                              method: 'PATCH',
+                              token,
+                              body: JSON.stringify({ roleSlug: currentRole, isActive: !u.is_active }),
+                            });
+                            setStatusMsg(`${u.full_name} ${u.is_active ? 'disabled' : 'activated'}.`);
+                            await loadAll();
+                          } catch (err: any) {
+                            setStatusMsg(`Update failed: ${err.message}`);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 font-bold text-[11px]"
+                      >
+                        {u.is_active ? 'Disable' : 'Activate'}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <select
+                        value={currentRole}
+                        onChange={async (e) => {
+                          const nextRole = e.target.value;
+                          try {
+                            await apiFetch(`/api/v1/auth/users/${u.id}/role`, {
+                              method: 'PATCH',
+                              token,
+                              body: JSON.stringify({ roleSlug: nextRole }),
+                            });
+                            setStatusMsg(`Updated ${u.full_name} role to ${nextRole}.`);
+                            await loadAll();
+                          } catch (err: any) {
+                            setStatusMsg(`Role update failed: ${err.message}`);
+                          }
+                        }}
+                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold"
+                      >
+                        {(rolesList.length ? rolesList : [
+                          { slug: 'super_admin', name: 'Super Admin' },
+                          { slug: 'business_owner', name: 'Business Owner' },
+                          { slug: 'store_manager', name: 'Store Manager' },
+                          { slug: 'cashier', name: 'Cashier' },
+                          { slug: 'inventory_manager', name: 'Inventory Manager' },
+                          { slug: 'purchase_manager', name: 'Purchase Manager' },
+                          { slug: 'order_manager', name: 'Order Manager' },
+                          { slug: 'marketing_manager', name: 'Marketing Manager' },
+                          { slug: 'accountant', name: 'Accountant' },
+                          { slug: 'customer', name: 'Customer' },
+                        ]).map((r) => (
+                          <option key={r.slug} value={r.slug}>{r.name}</option>
+                        ))}
+                      </select>
+                      <span className="text-[11px] text-slate-500 whitespace-nowrap">Max Disc: {u.max_discount_percent}%</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}

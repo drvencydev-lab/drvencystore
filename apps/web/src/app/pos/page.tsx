@@ -373,7 +373,16 @@ export default function PosPage() {
                     onClick={() => addVariantToCart(v0, p.name)}
                     className="text-left disabled:opacity-50"
                   >
-                    <div className="text-[10px] font-mono text-slate-400">{v0.sku} • Stock: {avail0}</div>
+                    <div className="flex items-center justify-between gap-1 flex-wrap">
+                      <span className="text-[10px] font-mono text-slate-400">
+                        {v0.sku} • Avail: {avail0}
+                      </span>
+                      {Number(v0.stock_reserved || 0) > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[9px] font-bold">
+                          Online Held: {v0.stock_reserved}
+                        </span>
+                      )}
+                    </div>
                     <div className="font-display font-bold text-xs text-slate-900 line-clamp-2 mt-0.5">{p.name}</div>
                   </button>
                   <div className="mt-2 space-y-1.5">
@@ -385,9 +394,10 @@ export default function PosPage() {
                             type="button"
                             disabled={vr.stock_on_hand - vr.stock_reserved <= 0}
                             onClick={() => addVariantToCart(vr, p.name)}
-                            className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-brand-green hover:text-white text-[10px] font-bold transition"
+                            className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-brand-green hover:text-white text-[10px] font-bold transition disabled:opacity-50"
                           >
                             {vr.size_label || vr.variant_name} • {formatINR(vr.sale_price ?? vr.selling_price)}
+                            {Number(vr.stock_reserved || 0) > 0 ? ` (${vr.stock_reserved} held)` : ''}
                           </button>
                         ))}
                       </div>
