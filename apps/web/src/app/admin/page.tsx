@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { StaffLoginForm } from '@/components/StaffLoginForm';
 import {
   BarChart,
   Bar,
@@ -153,26 +154,12 @@ export default function AdminDashboardPage() {
     return () => es.close();
   }, [token, hasAdminRole]);
 
-  const adminLogin = async () => {
-    const res = await apiFetch('/api/v1/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email: 'admin@drvenkyspetstore.com', password: 'Venky@2026' }),
-    });
-    setSession({ token: res.accessToken, user: res.user });
-  };
-
   if (!session || !hasAdminRole) {
     return (
-      <div className="max-w-md mx-auto px-4 py-16">
-        <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-4">
-          <img src={FAVICON_MARK_SRC} alt="" className="w-14 h-14 mx-auto rounded-2xl" />
-          <h1 className="font-display text-2xl font-extrabold text-slate-900">Admin &amp; CMS Portal</h1>
-          <p className="text-xs text-slate-500">Sign in with Owner, Store Manager, Inventory, or Marketing credentials.</p>
-          <button onClick={adminLogin} className="w-full py-3 rounded-full bg-brand-green text-white font-bold text-sm">
-            Sign in as Super Admin (Dr. Venky)
-          </button>
-        </div>
-      </div>
+      <StaffLoginForm
+        title="Admin & CMS Portal"
+        subtitle="Sign in with Owner, Store Manager, Inventory, or Marketing credentials."
+      />
     );
   }
 

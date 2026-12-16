@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { StaffLoginForm } from '@/components/StaffLoginForm';
 import Link from 'next/link';
 import {
   Barcode,
@@ -104,32 +105,12 @@ export default function PosPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const quickLogin = async (email: string) => {
-    const res = await apiFetch('/api/v1/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password: 'Venky@2026' }),
-    });
-    setSession({ token: res.accessToken, user: res.user });
-  };
-
   if (!session || !session.user.roles.some((r) => ['super_admin', 'business_owner', 'store_manager', 'cashier'].includes(r))) {
     return (
-      <div className="max-w-md mx-auto px-4 py-16">
-        <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-4 shadow-sm">
-          <img src={FAVICON_MARK_SRC} alt="Dr. Venky's" className="w-14 h-14 mx-auto rounded-2xl" />
-          <h1 className="font-display text-2xl font-extrabold text-slate-900">Retail POS Counter Login</h1>
-          <p className="text-xs text-slate-500">Sign in with a Cashier, Store Manager, or Admin account to open the billing counter.</p>
-          <div className="space-y-2">
-            <button onClick={() => quickLogin('cashier@drvenkyspetstore.com')} className="w-full py-3 rounded-full bg-brand-green text-white font-bold text-sm">
-              Sign in as POS Cashier (Anitha Rao)
-            </button>
-            <button onClick={() => quickLogin('admin@drvenkyspetstore.com')} className="w-full py-3 rounded-full bg-brand-ink text-white font-bold text-sm">
-              Sign in as Owner / Super Admin
-            </button>
-          </div>
-          <Link href="/account" className="text-xs text-brand-blue hover:underline block">Or sign in manually →</Link>
-        </div>
-      </div>
+      <StaffLoginForm
+        title="Retail POS Counter Login"
+        subtitle="Sign in with a Cashier, Store Manager, or Admin account to open the billing counter."
+      />
     );
   }
 

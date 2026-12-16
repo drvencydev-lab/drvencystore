@@ -70,15 +70,26 @@ export class AuthController {
     if (!body?.email || !body?.password || !body?.fullName) {
       throw new BadRequestException('fullName, email and password are required');
     }
+    if (body.password.length < 6) {
+      throw new BadRequestException('Password must be at least 6 characters');
+    }
+    const cleanEmail = body.email.trim().toLowerCase();
+    const cleanPhone = body.phone?.trim() || null;
     const hash = await bcrypt.hash(body.password, 10);
     return this.db.transaction(async (tx) => {
-      const existing = await tx.query(`SELECT id FROM users WHERE LOWER(email) = LOWER($1)`, [body.email]);
+      const existing = await tx.query(`SELECT id FROM users WHERE LOWER(email) = LOWER($1)`, [cleanEmail]);
       if (existing.rows.length > 0) {
         throw new BadRequestException('Email already registered');
       }
+      if (cleanPhone) {
+        const existingPhone = await tx.query(`SELECT id FROM users WHERE phone = $1`, [cleanPhone]);
+        if (existingPhone.rows.length > 0) {
+          throw new BadRequestException('Phone number already registered');
+        }
+      }
       const uRes = await tx.query(
         `INSERT INTO users (email, phone, full_name, password_hash) VALUES ($1,$2,$3,$4) RETURNING id, email, full_name`,
-        [body.email.trim().toLowerCase(), body.phone || null, body.fullName.trim(), hash],
+        [cleanEmail, cleanPhone, body.fullName.trim(), hash],
       );
       const rRes = await tx.query(`SELECT id FROM roles WHERE slug = 'customer'`);
       if (rRes.rows[0]) {
@@ -150,15 +161,33 @@ export class AuthController {
     @Req() req: any,
     @Body() body: { email: string; phone?: string; fullName: string; password: string; roleSlug: string; maxDiscountPercent?: number },
   ) {
-    const hash = await bcrypt.hash(body.password || 'Venky@2026', 10);
+    if (!body?.email || !body?.fullName || !body?.password || !body?.roleSlug) {
+      throw new BadRequestException('fullName, email, password and roleSlug are required');
+    }
+    if (body.password.length < 6) {
+      throw new BadRequestException('Password must be at least 6 characters');
+    }
+    const cleanEmail = body.email.trim().toLowerCase();
+    const cleanPhone = body.phone?.trim() || null;
+    const hash = await bcrypt.hash(body.password, 10);
     return this.db.transaction(async (tx) => {
+      const existing = await tx.query(`SELECT id FROM users WHERE LOWER(email) = LOWER($1)`, [cleanEmail]);
+      if (existing.rows.length > 0) {
+        throw new BadRequestException('Email already registered');
+      }
+      if (cleanPhone) {
+        const existingPhone = await tx.query(`SELECT id FROM users WHERE phone = $1`, [cleanPhone]);
+        if (existingPhone.rows.length > 0) {
+          throw new BadRequestException('Phone number already registered');
+        }
+      }
+      const rRes = await tx.query(`SELECT id FROM roles WHERE slug = $1`, [body.roleSlug]);
+      if (!rRes.rows[0]) throw new BadRequestException('Invalid roleSlug');
       const uRes = await tx.query(
         `INSERT INTO users (email, phone, full_name, password_hash, max_discount_percent)
          VALUES ($1,$2,$3,$4,$5) RETURNING id, email, full_name, max_discount_percent`,
-        [body.email.trim().toLowerCase(), body.phone || null, body.fullName, hash, body.maxDiscountPercent ?? 0],
+        [cleanEmail, cleanPhone, body.fullName.trim(), hash, body.maxDiscountPercent ?? 0],
       );
-      const rRes = await tx.query(`SELECT id FROM roles WHERE slug = $1`, [body.roleSlug]);
-      if (!rRes.rows[0]) throw new BadRequestException('Invalid roleSlug');
       await tx.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1,$2)`, [uRes.rows[0].id, rRes.rows[0].id]);
       await tx.query(
         `INSERT INTO audit_logs (actor_id, actor_role, action, entity_type, entity_id, new_values)
@@ -179,6 +208,8 @@ export class AuthController {
     @Body() body: { roleSlug: string; maxDiscountPercent?: number; isActive?: boolean },
   ) {
     return this.db.transaction(async (tx) => {
+      const userCheck = await tx.query(`SELECT id FROM users WHERE id = $1`, [id]);
+      if (!userCheck.rows[0]) throw new BadRequestException('User not found');
       const rRes = await tx.query(`SELECT id FROM roles WHERE slug = $1`, [body.roleSlug]);
       if (!rRes.rows[0]) throw new BadRequestException('Invalid roleSlug');
       await tx.query(`DELETE FROM user_roles WHERE user_id = $1`, [id]);

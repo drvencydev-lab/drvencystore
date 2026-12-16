@@ -2,29 +2,37 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { LogOut, PawPrint, ShieldCheck, User } from 'lucide-react';
+import { Eye, EyeOff, LogOut, PawPrint, ShieldCheck, User } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useStore } from '@/lib/store';
 
 export default function AccountPage() {
   const { session, setSession } = useStore();
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [email, setEmail] = useState('customer@drvenkyspetstore.com');
-  const [password, setPassword] = useState('Venky@2026');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setLoading(true);
     try {
       const endpoint = mode === 'login' ? '/api/v1/auth/login' : '/api/v1/auth/register';
-      const body = mode === 'login' ? { email, password } : { email, password, fullName, phone };
+      const body =
+        mode === 'login'
+          ? { email: email.trim(), password }
+          : { email: email.trim(), password, fullName: fullName.trim(), phone: phone.trim() || undefined };
       const res = await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(body) });
       setSession({ token: res.accessToken, user: res.user });
     } catch (err: any) {
       setError(err.message || 'Authentication failed');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -39,8 +47,8 @@ export default function AccountPage() {
             </h1>
           </div>
           <div className="flex gap-2 bg-slate-100 p-1 rounded-xl text-xs font-bold">
-            <button onClick={() => setMode('login')} className={`flex-1 py-2 rounded-lg ${mode === 'login' ? 'bg-white shadow-sm' : 'text-slate-500'}`}>Sign In</button>
-            <button onClick={() => setMode('register')} className={`flex-1 py-2 rounded-lg ${mode === 'register' ? 'bg-white shadow-sm' : 'text-slate-500'}`}>Register</button>
+            <button type="button" onClick={() => { setMode('login'); setError(''); }} className={`flex-1 py-2 rounded-lg ${mode === 'login' ? 'bg-white shadow-sm' : 'text-slate-500'}`}>Sign In</button>
+            <button type="button" onClick={() => { setMode('register'); setError(''); }} className={`flex-1 py-2 rounded-lg ${mode === 'register' ? 'bg-white shadow-sm' : 'text-slate-500'}`}>Register</button>
           </div>
           <form onSubmit={handleAuth} className="space-y-3">
             {mode === 'register' && (
@@ -49,19 +57,32 @@ export default function AccountPage() {
                 <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone (+91...)" className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
               </>
             )}
-            <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
-            <input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
-            {error && <div className="text-xs text-rose-600 font-semibold">{error}</div>}
-            <button type="submit" className="w-full py-3 rounded-full bg-brand-green text-white font-bold text-sm">
-              {mode === 'login' ? 'Sign In' : 'Create Account'}
+            <input required type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
+            <div className="relative">
+              <input
+                required
+                minLength={mode === 'register' ? 6 : undefined}
+                type={showPassword ? 'text' : 'password'}
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={mode === 'register' ? 'Password (min 6 characters)' : 'Password'}
+                className="w-full px-4 py-2.5 pr-10 rounded-xl border border-slate-200 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+            {error && <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">{error}</div>}
+            <button disabled={loading} type="submit" className="w-full py-3 rounded-full bg-brand-green text-white font-bold text-sm disabled:opacity-50">
+              {loading ? 'Please wait...' : mode === 'login' ? 'Sign In' : 'Create Account'}
             </button>
           </form>
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 space-y-1">
-            <div className="font-bold text-slate-800">Demo Accounts (Password: Venky@2026):</div>
-            <div>• Owner/Admin: <code>admin@drvenkyspetstore.com</code></div>
-            <div>• POS Cashier: <code>cashier@drvenkyspetstore.com</code></div>
-            <div>• Customer: <code>customer@drvenkyspetstore.com</code></div>
-          </div>
         </div>
       </div>
     );
