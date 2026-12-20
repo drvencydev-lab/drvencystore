@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CreditCard,
   DollarSign,
+  Download,
   PauseCircle,
   PlayCircle,
   Printer,
@@ -16,7 +17,9 @@ import {
   Search,
   ShoppingBag,
   Trash2,
+  UserCheck,
   UserPlus,
+  X,
 } from 'lucide-react';
 import { API_BASE, apiFetch, FAVICON_MARK_SRC, formatINR } from '@/lib/api';
 import { useStore } from '@/lib/store';
@@ -41,6 +44,19 @@ export default function PosPage() {
   const [heldBills, setHeldBills] = useState<any[]>([]);
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerName, setCustomerName] = useState('');
+  const [selectedCustomer, setSelectedCustomer] = useState<any>(null);
+  const [customerMatches, setCustomerMatches] = useState<any[]>([]);
+  const [showNewCustomer, setShowNewCustomer] = useState(false);
+  const [newCustName, setNewCustName] = useState('');
+  const [newCustPhone, setNewCustPhone] = useState('');
+  const [newCustEmail, setNewCustEmail] = useState('');
+  const [newCustPetName, setNewCustPetName] = useState('');
+  const [newCustSpecies, setNewCustSpecies] = useState<'dog' | 'cat'>('dog');
+  const [newCustBreed, setNewCustBreed] = useState('');
+  const [newCustSaving, setNewCustSaving] = useState(false);
+  const [deferredPwaPrompt, setDeferredPwaPrompt] = useState<any>(null);
+  const [isStandalone, setIsStandalone] = useState(false);
+  const [showPwaHelp, setShowPwaHelp] = useState(false);
   const [billDiscount, setBillDiscount] = useState(0);
   const [deliveryCharge, setDeliveryCharge] = useState(0);
   const [payMethod, setPayMethod] = useState<'cash' | 'upi' | 'debit_card' | 'credit_card' | 'split'>('upi');
@@ -95,6 +111,36 @@ export default function PosPage() {
     return () => es.close();
   }, [token]);
 
+  useEffect(() => {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    }
+    setIsStandalone(window.matchMedia?.('(display-mode: standalone)').matches || false);
+    const onPrompt = (e: any) => {
+      e.preventDefault();
+      setDeferredPwaPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', onPrompt);
+  }, []);
+
+  useEffect(() => {
+    const q = customerPhone.trim() || customerName.trim();
+    if (!token || selectedCustomer || q.length < 2) {
+      setCustomerMatches([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await apiFetch(`/api/v1/crm/customers?search=${encodeURIComponent(q)}`, { token });
+        setCustomerMatches((res.customers || []).slice(0, 5));
+      } catch {
+        setCustomerMatches([]);
+      }
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [customerPhone, customerName, token, selectedCustomer]);
+
   // Counter Keyboard Shortcuts (F2 Search, F4 Hold, F8 Checkout, F9 Barcode)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -138,9 +184,64 @@ export default function PosPage() {
     }
   };
 
-  const subtotal = cart.reduce((s, i) => s + i.unitPrice * i.quantity * (1 - i.discountPercent / 100), 0);
+  const grossSubtotal = cart.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
+  const itemDiscountTotal = cart.reduce((s, i) => s + i.unitPrice * i.quantity * (i.discountPercent / 100), 0);
+  const subtotal = grossSubtotal - itemDiscountTotal;
+  const totalDiscount = Number((itemDiscountTotal + billDiscount).toFixed(2));
   const grandTotal = Math.max(0, Number((subtotal - billDiscount + deliveryCharge).toFixed(2)));
   const estimatedTax = Number(((grandTotal * 18) / 118).toFixed(2));
+
+  const maxStaffDisc =
+    session.user.roles.includes('super_admin') || session.user.roles.includes('business_owner')
+      ? 100
+      : Number(session.user.maxDiscountPercent || 0);
+
+  const handleInstallPosPwa = async () => {
+    if (deferredPwaPrompt) {
+      deferredPwaPrompt.prompt();
+      await deferredPwaPrompt.userChoice;
+      setDeferredPwaPrompt(null);
+    } else {
+      setShowPwaHelp(true);
+    }
+  };
+
+  const handleCreateCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCustName.trim() || !newCustPhone.trim()) return;
+    setNewCustSaving(true);
+    setMsg('');
+    try {
+      const res = await apiFetch('/api/v1/crm/customers', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({
+          fullName: newCustName.trim(),
+          phone: newCustPhone.trim(),
+          email: newCustEmail.trim() || undefined,
+          petName: newCustPetName.trim() || undefined,
+          species: newCustSpecies,
+          breed: newCustBreed.trim() || undefined,
+          whatsappOptIn: true,
+        }),
+      });
+      setSelectedCustomer(res.customer);
+      setCustomerName(res.customer.full_name);
+      setCustomerPhone(res.customer.phone);
+      setCustomerMatches([]);
+      setShowNewCustomer(false);
+      setNewCustName('');
+      setNewCustPhone('');
+      setNewCustEmail('');
+      setNewCustPetName('');
+      setNewCustBreed('');
+      setMsg(`Customer ${res.customer.full_name} saved to CRM & attached to bill.`);
+    } catch (err: any) {
+      setMsg(err.message);
+    } finally {
+      setNewCustSaving(false);
+    }
+  };
 
   const handleHoldBill = async () => {
     if (!cart.length) return;
@@ -188,6 +289,7 @@ export default function PosPage() {
         body: JSON.stringify({
           idempotencyKey: `pos-${Date.now()}`,
           shiftId: dash?.activeShift?.id,
+          customerId: selectedCustomer?.id || undefined,
           customerPhone: customerPhone.trim() || undefined,
           customerName: customerName.trim() || undefined,
           items: cart.map((c) => ({ variantId: c.variantId, quantity: c.quantity, discountPercent: c.discountPercent })),
@@ -198,6 +300,9 @@ export default function PosPage() {
       });
       setReceipt(res);
       setCart([]);
+      setSelectedCustomer(null);
+      setCustomerName('');
+      setCustomerPhone('');
       setBillDiscount(0);
       setDeliveryCharge(0);
       loadPosData();
@@ -318,6 +423,11 @@ export default function PosPage() {
           <button onClick={() => setShowReturn(!showReturn)} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 inline-flex items-center gap-1">
             <RotateCcw className="w-3.5 h-3.5" /> Return
           </button>
+          {!isStandalone && (
+            <button onClick={handleInstallPosPwa} className="px-3 py-2 rounded-xl bg-brand-blue hover:bg-brand-blue-dark font-bold inline-flex items-center gap-1.5">
+              <Download className="w-3.5 h-3.5" /> Install POS App
+            </button>
+          )}
           <button onClick={loadPosData} className="p-2 rounded-xl bg-white/10 hover:bg-white/20"><RefreshCw className="w-4 h-4" /></button>
         </div>
       </div>
@@ -470,30 +580,128 @@ export default function PosPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} placeholder="Customer Phone" className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
-              <div className="relative">
-                <UserPlus className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="Customer Name" className="w-full pl-8 pr-2 py-2 rounded-xl border border-slate-200 text-xs" />
-              </div>
+            {/* CRM Customer Lookup + Add New Customer */}
+            <div className="relative space-y-2">
+              {selectedCustomer ? (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <UserCheck className="w-4 h-4 text-brand-green shrink-0" />
+                    <div className="truncate">
+                      <span className="font-bold text-slate-900">{selectedCustomer.full_name}</span>
+                      <span className="text-slate-600 ml-1.5">{selectedCustomer.phone}</span>
+                      <span className="ml-2 px-1.5 py-0.5 rounded-full bg-white border border-emerald-200 text-[10px] font-bold uppercase text-brand-green-dark">
+                        {selectedCustomer.segment || 'customer'} • {selectedCustomer.loyalty_points || 0} pts
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCustomer(null);
+                      setCustomerName('');
+                      setCustomerPhone('');
+                    }}
+                    className="p-1 text-slate-500 hover:text-rose-600"
+                    title="Clear customer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <input
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    placeholder="Phone / Search CRM"
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:border-brand-green focus:outline-none"
+                  />
+                  <input
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    placeholder="Customer Name"
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:border-brand-green focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewCustPhone(customerPhone);
+                      setNewCustName(customerName);
+                      setShowNewCustomer(true);
+                    }}
+                    className="px-3 py-2 rounded-xl bg-brand-blue hover:bg-brand-blue-dark text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                    title="Add New Customer to CRM"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" /> New
+                  </button>
+                </div>
+              )}
+
+              {customerMatches.length > 0 && !selectedCustomer && (
+                <div className="absolute left-0 right-0 top-full mt-1 bg-white rounded-2xl shadow-xl border border-slate-200 p-1.5 z-30 max-h-48 overflow-y-auto">
+                  {customerMatches.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCustomer(c);
+                        setCustomerName(c.full_name);
+                        setCustomerPhone(c.phone);
+                        setCustomerMatches([]);
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl hover:bg-emerald-50 flex items-center justify-between text-xs"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-900">{c.full_name}</div>
+                        <div className="text-[11px] text-slate-500">{c.phone} {c.email ? `• ${c.email}` : ''}</div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-bold uppercase text-slate-700">
+                        {c.segment} • {formatINR(c.lifetime_value)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div className="space-y-2 max-h-60 overflow-y-auto divide-y divide-slate-100">
-              {cart.map((item) => (
-                <div key={item.variantId} className="pt-2 flex items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0 flex-1">
-                    <div className="font-bold text-slate-900 truncate">{item.productName}</div>
-                    <div className="text-[11px] text-slate-500">{item.variantName} • {formatINR(item.unitPrice)}</div>
+            <div className="space-y-2 max-h-64 overflow-y-auto divide-y divide-slate-100">
+              {cart.map((item) => {
+                const rawLine = item.unitPrice * item.quantity;
+                const netLine = rawLine * (1 - item.discountPercent / 100);
+                return (
+                  <div key={item.variantId} className="pt-2.5 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-slate-900 truncate">{item.productName}</div>
+                      <div className="text-[11px] text-slate-500">{item.variantName} • {formatINR(item.unitPrice)}</div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0" title={`Item Discount % (Max ${maxStaffDisc}%)`}>
+                      <input
+                        type="number"
+                        min={0}
+                        max={maxStaffDisc}
+                        value={item.discountPercent}
+                        onChange={(e) => {
+                          const val = Math.min(maxStaffDisc, Math.max(0, Number(e.target.value) || 0));
+                          setCart((p) => p.map((x) => x.variantId === item.variantId ? { ...x, discountPercent: val } : x));
+                        }}
+                        className="w-12 px-1.5 py-1 rounded-lg border border-orange-200 bg-orange-50/70 text-center font-bold text-brand-orange-dark text-[11px]"
+                      />
+                      <span className="text-[10px] font-bold text-slate-500">%</span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button onClick={() => setCart((p) => p.map((x) => x.variantId === item.variantId ? { ...x, quantity: Math.max(1, x.quantity - 1) } : x))} className="w-6 h-6 rounded bg-slate-100 font-bold">-</button>
+                      <span className="w-6 text-center font-bold">{item.quantity}</span>
+                      <button onClick={() => setCart((p) => p.map((x) => x.variantId === item.variantId ? { ...x, quantity: x.quantity + 1 } : x))} className="w-6 h-6 rounded bg-slate-100 font-bold">+</button>
+                    </div>
+                    <div className="w-20 text-right shrink-0">
+                      <div className="font-bold tabular-nums text-slate-900">{formatINR(netLine)}</div>
+                      {item.discountPercent > 0 && (
+                        <div className="text-[10px] text-slate-400 line-through tabular-nums">{formatINR(rawLine)}</div>
+                      )}
+                    </div>
+                    <button onClick={() => setCart((p) => p.filter((x) => x.variantId !== item.variantId))} className="text-slate-400 hover:text-rose-600"><Trash2 className="w-3.5 h-3.5" /></button>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <button onClick={() => setCart((p) => p.map((x) => x.variantId === item.variantId ? { ...x, quantity: Math.max(1, x.quantity - 1) } : x))} className="w-6 h-6 rounded bg-slate-100 font-bold">-</button>
-                    <span className="w-6 text-center font-bold">{item.quantity}</span>
-                    <button onClick={() => setCart((p) => p.map((x) => x.variantId === item.variantId ? { ...x, quantity: x.quantity + 1 } : x))} className="w-6 h-6 rounded bg-slate-100 font-bold">+</button>
-                  </div>
-                  <div className="font-bold tabular-nums w-16 text-right">{formatINR(item.unitPrice * item.quantity)}</div>
-                  <button onClick={() => setCart((p) => p.filter((x) => x.variantId !== item.variantId))} className="text-slate-400 hover:text-rose-600"><Trash2 className="w-3.5 h-3.5" /></button>
-                </div>
-              ))}
+                );
+              })}
               {cart.length === 0 && <p className="text-center text-xs text-slate-400 py-8">Scan a barcode or tap a product to start billing.</p>}
             </div>
           </div>
@@ -531,12 +739,12 @@ export default function PosPage() {
 
             <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
               <div className="flex items-center justify-between text-sm font-semibold text-slate-700">
-                <span>Subtotal</span>
-                <span className="tabular-nums">{formatINR(subtotal)}</span>
+                <span>Gross Subtotal</span>
+                <span className="tabular-nums">{formatINR(grossSubtotal)}</span>
               </div>
               <div className="flex items-center justify-between text-base font-bold text-brand-orange-dark">
-                <span>Discount</span>
-                <span className="tabular-nums">- {formatINR(billDiscount)}</span>
+                <span>Total Discount (Item + Bill)</span>
+                <span className="tabular-nums">- {formatINR(totalDiscount)}</span>
               </div>
               <div className="flex items-center justify-between text-sm font-bold text-slate-700">
                 <span>Incl. GST (18% Tax)</span>
@@ -564,6 +772,55 @@ export default function PosPage() {
           </div>
         </div>
       </div>
+
+      {/* Add New Customer CRM Modal */}
+      {showNewCustomer && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4 no-print">
+          <form onSubmit={handleCreateCustomer} className="bg-white rounded-3xl p-6 max-w-md w-full space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-lg text-slate-900">Add New Customer to CRM</h3>
+              <button type="button" onClick={() => setShowNewCustomer(false)} className="p-1 text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-2.5 text-xs">
+              <input required value={newCustName} onChange={(e) => setNewCustName(e.target.value)} placeholder="Customer Full Name *" className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200" />
+              <input required value={newCustPhone} onChange={(e) => setNewCustPhone(e.target.value)} placeholder="Phone Number (+91...) *" className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200" />
+              <input type="email" value={newCustEmail} onChange={(e) => setNewCustEmail(e.target.value)} placeholder="Email (optional)" className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200" />
+              <div className="pt-2 border-t border-slate-100">
+                <div className="font-bold text-slate-700 mb-2">Pet Profile (Optional)</div>
+                <div className="grid grid-cols-3 gap-2">
+                  <input value={newCustPetName} onChange={(e) => setNewCustPetName(e.target.value)} placeholder="Pet Name" className="px-3 py-2 rounded-xl border border-slate-200" />
+                  <select value={newCustSpecies} onChange={(e) => setNewCustSpecies(e.target.value as any)} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                    <option value="dog">Dog</option>
+                    <option value="cat">Cat</option>
+                  </select>
+                  <input value={newCustBreed} onChange={(e) => setNewCustBreed(e.target.value)} placeholder="Breed" className="px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setShowNewCustomer(false)} className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
+              <button type="submit" disabled={newCustSaving} className="flex-1 py-2.5 rounded-xl bg-brand-green text-white text-xs font-bold disabled:opacity-50">
+                {newCustSaving ? 'Saving...' : 'Save & Attach to Bill'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Install POS PWA Help Modal */}
+      {showPwaHelp && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4 no-print">
+          <div className="bg-white rounded-3xl p-6 max-w-sm w-full space-y-3 text-xs">
+            <h3 className="font-display font-bold text-base text-slate-900">Install Retail POS as App</h3>
+            <p className="text-slate-600 leading-relaxed">
+              In Chrome or Edge on desktop/Android, click the <strong>Install app</strong> icon in the address bar (or browser menu → <em>Install Dr. Venky&apos;s Pet Store</em>). On iPad/iPhone Safari, tap <strong>Share → Add to Home Screen</strong>.
+            </p>
+            <button onClick={() => setShowPwaHelp(false)} className="w-full py-2.5 rounded-xl bg-brand-green text-white font-bold">Got it</button>
+          </div>
+        </div>
+      )}
 
       {/* Shift Modal */}
       {shiftModal && (

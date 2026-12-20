@@ -11,22 +11,28 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Boxes,
+  CheckCircle2,
+  ExternalLink,
   FileSpreadsheet,
+  Globe,
   LayoutDashboard,
   Megaphone,
   Package,
+  Share2,
   Shield,
   ShoppingCart,
+  Store,
   Truck,
   Users,
 } from 'lucide-react';
 import { API_BASE, apiFetch, FAVICON_MARK_SRC, formatINR } from '@/lib/api';
 import { useStore } from '@/lib/store';
 
-type AdminTab = 'overview' | 'products' | 'inventory' | 'procurement' | 'orders' | 'crm' | 'cms' | 'rbac';
+type AdminTab = 'overview' | 'products' | 'inventory' | 'procurement' | 'orders' | 'crm' | 'cms' | 'integrations' | 'rbac';
 
 export default function AdminDashboardPage() {
   const { session, setSession } = useStore();
@@ -41,6 +47,24 @@ export default function AdminDashboardPage() {
   const [customers, setCustomers] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [rolesList, setRolesList] = useState<any[]>([]);
+  const [categoriesList, setCategoriesList] = useState<any[]>([]);
+  const [storeName, setStoreName] = useState('');
+  const [storePhone, setStorePhone] = useState('');
+  const [whatsappNum, setWhatsappNum] = useState('');
+  const [instagramHandle, setInstagramHandle] = useState('');
+  const [facebookUrl, setFacebookUrl] = useState('');
+  const [youtubeUrl, setYoutubeUrl] = useState('');
+  const [gaId, setGaId] = useState('');
+  const [gtmId, setGtmId] = useState('');
+  const [metaPixelId, setMetaPixelId] = useState('');
+  const [hospitalUrl, setHospitalUrl] = useState('');
+  const [freeShipMin, setFreeShipMin] = useState(999);
+  const [flatShipFee, setFlatShipFee] = useState(49);
+  const [taxRegEnabled, setTaxRegEnabled] = useState(false);
+  const [taxRegNum, setTaxRegNum] = useState('');
+  const [waApiEnabled, setWaApiEnabled] = useState(true);
+  const [posPwaEnabled, setPosPwaEnabled] = useState(true);
+  const [savingSettings, setSavingSettings] = useState(false);
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffEmail, setNewStaffEmail] = useState('');
   const [newStaffPhone, setNewStaffPhone] = useState('');
@@ -96,9 +120,10 @@ export default function AdminDashboardPage() {
   const loadAll = async () => {
     if (!token || !hasAdminRole) return;
     try {
-      const [ov, pr, inv, bat, sup, po, ord, cust, usr, rls, cms] = await Promise.all([
+      const [ov, pr, cats, inv, bat, sup, po, ord, cust, usr, rls, cms] = await Promise.all([
         apiFetch('/api/v1/analytics/overview', { token }).catch(() => null),
         apiFetch('/api/v1/catalog/products?limit=100&includeAll=true', { token }).catch(() => ({ products: [] })),
+        apiFetch('/api/v1/catalog/categories?includeAll=true', { token }).catch(() => ({ categories: [] })),
         apiFetch('/api/v1/inventory/summary', { token }).catch(() => null),
         apiFetch('/api/v1/inventory/batches', { token }).catch(() => ({ batches: [] })),
         apiFetch('/api/v1/procurement/suppliers', { token }).catch(() => ({ suppliers: [] })),
@@ -112,6 +137,7 @@ export default function AdminDashboardPage() {
       ]);
       setOverview(ov);
       setProducts(pr.products || []);
+      setCategoriesList(cats.categories || []);
       setInvSummary(inv);
       setBatches(bat.batches || []);
       setSuppliers(sup.suppliers || []);
@@ -121,6 +147,25 @@ export default function AdminDashboardPage() {
       setUsers(usr.users || []);
       setRolesList(rls.roles || []);
       setCmsData(cms);
+      if (cms?.settings) {
+        const s = cms.settings;
+        setStoreName(s.store_name || '');
+        setStorePhone(s.phone || '');
+        setWhatsappNum(s.whatsapp_number || '');
+        setInstagramHandle(s.instagram_handle || '@drvenkyspetstore_');
+        setFacebookUrl(s.facebook_page_url || '');
+        setYoutubeUrl(s.youtube_url || '');
+        setGaId(s.google_analytics_id || '');
+        setGtmId(s.gtm_id || '');
+        setMetaPixelId(s.meta_pixel_id || '');
+        setHospitalUrl(s.hospital_portal_url || 'https://drvenkysanimalhospital.com/');
+        setFreeShipMin(Number(s.free_shipping_threshold ?? 999));
+        setFlatShipFee(Number(s.flat_shipping_fee ?? 49));
+        setTaxRegEnabled(Boolean(s.tax_registration_enabled));
+        setTaxRegNum(s.tax_registration_number || '');
+        setWaApiEnabled(s.whatsapp_api_enabled !== false);
+        setPosPwaEnabled(s.pos_pwa_enabled !== false);
+      }
       if (!poSupplierId && sup.suppliers?.[0]?.id) setPoSupplierId(sup.suppliers[0].id);
       if (!poVariantId && pr.products?.[0]?.variants?.[0]?.id) setPoVariantId(pr.products[0].variants[0].id);
       if (!petCustId && cust.customers?.[0]?.id) setPetCustId(cust.customers[0].id);
@@ -307,6 +352,7 @@ export default function AdminDashboardPage() {
     { id: 'orders', label: 'Orders', icon: ShoppingCart },
     { id: 'crm', label: 'CRM & Marketing', icon: Users },
     { id: 'cms', label: '100% Website CMS', icon: Megaphone },
+    { id: 'integrations', label: 'Social & ERP Hub', icon: Share2 },
     { id: 'rbac', label: 'RBAC & Audit', icon: Shield },
   ];
 
@@ -345,6 +391,27 @@ export default function AdminDashboardPage() {
       {/* 1. OVERVIEW */}
       {tab === 'overview' && (
         <div className="space-y-6">
+          {/* Smart Quick-Action ERP Launcher */}
+          <div className="bg-gradient-to-r from-emerald-50 via-white to-sky-50 rounded-3xl border border-emerald-200/80 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs font-bold text-slate-800">
+              Smart ERP Command Center • <span className="text-brand-green">{customers.length} CRM Customers</span> • <span className="text-brand-blue">{products.length} Active/Draft SKUs</span>
+            </div>
+            <div className="flex flex-wrap gap-2 text-xs">
+              <Link href="/pos" className="px-3.5 py-1.5 rounded-full bg-brand-green text-white font-bold inline-flex items-center gap-1.5 shadow-sm">
+                <Store className="w-3.5 h-3.5" /> Open Retail POS
+              </Link>
+              <Link href="/inventory" className="px-3.5 py-1.5 rounded-full bg-brand-orange text-white font-bold inline-flex items-center gap-1.5 shadow-sm">
+                <Boxes className="w-3.5 h-3.5" /> Inventory &amp; FEFO
+              </Link>
+              <button onClick={() => setTab('integrations')} className="px-3.5 py-1.5 rounded-full bg-brand-blue text-white font-bold inline-flex items-center gap-1.5 shadow-sm">
+                <Share2 className="w-3.5 h-3.5" /> Social &amp; Integrations
+              </button>
+              <Link href="/" className="px-3.5 py-1.5 rounded-full bg-white border border-slate-200 text-slate-700 font-semibold inline-flex items-center gap-1">
+                <Globe className="w-3.5 h-3.5" /> Storefront
+              </Link>
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white rounded-2xl border border-slate-200 p-5">
               <div className="text-xs text-slate-500">Gross Sales</div>
@@ -425,6 +492,43 @@ export default function AdminDashboardPage() {
             </a>
           </div>
 
+          {/* Storefront Categories Visibility Control */}
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display font-bold text-base text-slate-900">Storefront Categories (Enable / Disable)</h2>
+                <p className="text-xs text-slate-500">Disabled categories and their products are automatically hidden from the storefront.</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {categoriesList.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={async () => {
+                    await apiFetch(`/api/v1/catalog/categories/${cat.id}`, {
+                      method: 'PATCH',
+                      token,
+                      body: JSON.stringify({ isActive: !cat.is_active }),
+                    });
+                    setStatusMsg(`Category "${cat.name}" ${!cat.is_active ? 'enabled' : 'disabled'}.`);
+                    loadAll();
+                  }}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold transition ${
+                    cat.is_active
+                      ? 'bg-emerald-50 border-emerald-200 text-brand-green-dark hover:bg-emerald-100'
+                      : 'bg-slate-100 border-slate-200 text-slate-500 line-through hover:bg-slate-200'
+                  }`}
+                >
+                  <span>{cat.name}</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white border border-slate-200">
+                    {cat.is_active ? 'Active' : 'Disabled'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="bg-white rounded-3xl border border-slate-200 overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 border-b border-slate-200">
@@ -471,6 +575,43 @@ export default function AdminDashboardPage() {
             <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs">
               <div className="font-bold text-emerald-800">Expiring &lt; 90 Days</div>
               <div className="text-2xl font-extrabold mt-1">{invSummary?.expiryAlerts?.within90Days || 0}</div>
+            </div>
+          </div>
+
+          {/* Storefront Categories Visibility Control */}
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display font-bold text-base text-slate-900">Storefront Categories (Enable / Disable)</h2>
+                <p className="text-xs text-slate-500">Disabled categories and their products are automatically hidden from the storefront.</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {categoriesList.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={async () => {
+                    await apiFetch(`/api/v1/catalog/categories/${cat.id}`, {
+                      method: 'PATCH',
+                      token,
+                      body: JSON.stringify({ isActive: !cat.is_active }),
+                    });
+                    setStatusMsg(`Category "${cat.name}" ${!cat.is_active ? 'enabled' : 'disabled'}.`);
+                    loadAll();
+                  }}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold transition ${
+                    cat.is_active
+                      ? 'bg-emerald-50 border-emerald-200 text-brand-green-dark hover:bg-emerald-100'
+                      : 'bg-slate-100 border-slate-200 text-slate-500 line-through hover:bg-slate-200'
+                  }`}
+                >
+                  <span>{cat.name}</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white border border-slate-200">
+                    {cat.is_active ? 'Active' : 'Disabled'}
+                  </span>
+                </button>
+              ))}
             </div>
           </div>
 
@@ -583,6 +724,43 @@ export default function AdminDashboardPage() {
               </button>
             ))}
           </div>
+          {/* Storefront Categories Visibility Control */}
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display font-bold text-base text-slate-900">Storefront Categories (Enable / Disable)</h2>
+                <p className="text-xs text-slate-500">Disabled categories and their products are automatically hidden from the storefront.</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {categoriesList.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={async () => {
+                    await apiFetch(`/api/v1/catalog/categories/${cat.id}`, {
+                      method: 'PATCH',
+                      token,
+                      body: JSON.stringify({ isActive: !cat.is_active }),
+                    });
+                    setStatusMsg(`Category "${cat.name}" ${!cat.is_active ? 'enabled' : 'disabled'}.`);
+                    loadAll();
+                  }}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold transition ${
+                    cat.is_active
+                      ? 'bg-emerald-50 border-emerald-200 text-brand-green-dark hover:bg-emerald-100'
+                      : 'bg-slate-100 border-slate-200 text-slate-500 line-through hover:bg-slate-200'
+                  }`}
+                >
+                  <span>{cat.name}</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white border border-slate-200">
+                    {cat.is_active ? 'Active' : 'Disabled'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="bg-white rounded-3xl border border-slate-200 overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 border-b border-slate-200">
@@ -782,7 +960,185 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      {/* 8. RBAC & AUDIT */}
+      {/* 8. SOCIAL MEDIA, STORE SETTINGS & INTEGRATIONS HUB */}
+      {tab === 'integrations' && (
+        <div className="space-y-6">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingSettings(true);
+              try {
+                await apiFetch('/api/v1/cms/settings', {
+                  method: 'PATCH',
+                  token,
+                  body: JSON.stringify({
+                    storeName,
+                    phone: storePhone,
+                    whatsappNumber: whatsappNum,
+                    instagramHandle,
+                    facebookPageUrl: facebookUrl,
+                    youtubeUrl,
+                    googleAnalyticsId: gaId,
+                    gtmId,
+                    metaPixelId,
+                    hospitalPortalUrl: hospitalUrl,
+                    freeShippingThreshold: Number(freeShipMin),
+                    flatShippingFee: Number(flatShipFee),
+                    taxRegistrationEnabled: taxRegEnabled,
+                    taxRegistrationNumber: taxRegNum || null,
+                    whatsappApiEnabled: waApiEnabled,
+                    posPwaEnabled,
+                  }),
+                });
+                setStatusMsg('Store, Social Media & ERP Integration settings saved!');
+                loadAll();
+              } catch (err: any) {
+                setStatusMsg(`Save failed: ${err.message}`);
+              } finally {
+                setSavingSettings(false);
+              }
+            }}
+            className="bg-white rounded-3xl border border-slate-200 p-6 space-y-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display font-bold text-lg text-slate-900">Connected Social Media, Analytics &amp; ERP Settings</h2>
+                <p className="text-xs text-slate-500">Connect your storefront, social channels, ad pixels, hospital gateway, and shipping/tax rules.</p>
+              </div>
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="px-6 py-2.5 rounded-full bg-brand-green hover:bg-brand-green-dark text-white text-xs font-bold shadow-sm disabled:opacity-50"
+              >
+                {savingSettings ? 'Saving...' : 'Save All Connections'}
+              </button>
+            </div>
+
+            <div className="grid md:grid-cols-3 gap-4 text-xs">
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="font-bold text-slate-900 text-sm">Social Media &amp; WhatsApp</div>
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">Instagram Handle</label>
+                  <input value={instagramHandle} onChange={(e) => setInstagramHandle(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">WhatsApp Business Number</label>
+                  <input value={whatsappNum} onChange={(e) => setWhatsappNum(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">Facebook Page URL</label>
+                  <input value={facebookUrl} onChange={(e) => setFacebookUrl(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">YouTube Channel URL</label>
+                  <input value={youtubeUrl} onChange={(e) => setYoutubeUrl(e.target.value)} placeholder="https://youtube.com/@..." className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                </div>
+                <label className="flex items-center gap-2 font-semibold text-slate-700 pt-1">
+                  <input type="checkbox" checked={waApiEnabled} onChange={(e) => setWaApiEnabled(e.target.checked)} className="w-4 h-4 accent-brand-green" />
+                  WhatsApp Order &amp; CRM Alerts Enabled
+                </label>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="font-bold text-slate-900 text-sm">Agency Analytics &amp; Ad Pixels</div>
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">Google Analytics 4 (GA4 ID)</label>
+                  <input value={gaId} onChange={(e) => setGaId(e.target.value)} placeholder="G-XXXXXXXXXX" className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono" />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">Google Tag Manager (GTM ID)</label>
+                  <input value={gtmId} onChange={(e) => setGtmId(e.target.value)} placeholder="GTM-XXXXXXX" className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono" />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">Meta / Facebook Pixel ID</label>
+                  <input value={metaPixelId} onChange={(e) => setMetaPixelId(e.target.value)} placeholder="123456789012345" className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono" />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">Animal Hospital Portal URL</label>
+                  <input value={hospitalUrl} onChange={(e) => setHospitalUrl(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="font-bold text-slate-900 text-sm">Storefront, Shipping &amp; GST</div>
+                <div>
+                  <label className="font-semibold text-slate-600 block mb-1">Store Name</label>
+                  <input value={storeName} onChange={(e) => setStoreName(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">Free Ship Above (₹)</label>
+                    <input type="number" value={freeShipMin} onChange={(e) => setFreeShipMin(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-600 block mb-1">Flat Ship Fee (₹)</label>
+                    <input type="number" value={flatShipFee} onChange={(e) => setFlatShipFee(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white" />
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 font-semibold text-slate-700 pt-1">
+                  <input type="checkbox" checked={taxRegEnabled} onChange={(e) => setTaxRegEnabled(e.target.checked)} className="w-4 h-4 accent-brand-green" />
+                  GST / Tax Registration Enabled
+                </label>
+                {taxRegEnabled && (
+                  <input value={taxRegNum} onChange={(e) => setTaxRegNum(e.target.value)} placeholder="GSTIN Number" className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono" />
+                )}
+                <label className="flex items-center gap-2 font-semibold text-slate-700">
+                  <input type="checkbox" checked={posPwaEnabled} onChange={(e) => setPosPwaEnabled(e.target.checked)} className="w-4 h-4 accent-brand-green" />
+                  POS Installable PWA Mode Active
+                </label>
+              </div>
+            </div>
+          </form>
+
+          {/* Live Connected Ecosystem Cards */}
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-900">Google Merchant Feed</span>
+                <CheckCircle2 className="w-4 h-4 text-brand-green" />
+              </div>
+              <p className="text-slate-500">Real-time XML product feed for Google Shopping Ads.</p>
+              <a href={`${API_BASE}/api/v1/cms/merchant-feed.xml`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand-blue font-bold hover:underline">
+                Open XML Feed <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-900">Hospital Gateway API</span>
+                <CheckCircle2 className="w-4 h-4 text-brand-green" />
+              </div>
+              <p className="text-slate-500">Approved vet diets &amp; referral codes synced with hospital.</p>
+              <a href={`${API_BASE}/api/v1/hospital-gateway/approved-products`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand-blue font-bold hover:underline">
+                Inspect JSON <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-900">Retail POS PWA</span>
+                <CheckCircle2 className="w-4 h-4 text-brand-green" />
+              </div>
+              <p className="text-slate-500">Installable offline-ready counter billing with live SSE sync.</p>
+              <Link href="/pos" className="inline-flex items-center gap-1 text-brand-green font-bold hover:underline">
+                Launch POS Counter →
+              </Link>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-900">Razorpay Payments</span>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${rzpEnabled ? 'bg-emerald-50 text-brand-green' : 'bg-amber-50 text-amber-700'}`}>
+                  {rzpEnabled ? rzpMode.toUpperCase() : 'TEST/OFF'}
+                </span>
+              </div>
+              <p className="text-slate-500">UPI, Cards &amp; Netbanking checkout signature verification.</p>
+              <button type="button" onClick={() => setTab('cms')} className="text-brand-blue font-bold hover:underline">
+                Configure Keys →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 9. RBAC & AUDIT */}
       {tab === 'rbac' && (
         <div className="space-y-6">
           <form

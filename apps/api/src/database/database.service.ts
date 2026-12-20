@@ -113,7 +113,16 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy, DbClient 
           ADD COLUMN IF NOT EXISTS razorpay_mode TEXT NOT NULL DEFAULT 'test',
           ADD COLUMN IF NOT EXISTS razorpay_key_id TEXT,
           ADD COLUMN IF NOT EXISTS razorpay_key_secret TEXT,
-          ADD COLUMN IF NOT EXISTS razorpay_webhook_secret TEXT
+          ADD COLUMN IF NOT EXISTS razorpay_webhook_secret TEXT,
+          ADD COLUMN IF NOT EXISTS instagram_handle TEXT DEFAULT '@drvenkyspetstore_',
+          ADD COLUMN IF NOT EXISTS facebook_page_url TEXT DEFAULT 'https://facebook.com',
+          ADD COLUMN IF NOT EXISTS youtube_url TEXT DEFAULT '',
+          ADD COLUMN IF NOT EXISTS google_analytics_id TEXT DEFAULT '',
+          ADD COLUMN IF NOT EXISTS gtm_id TEXT DEFAULT '',
+          ADD COLUMN IF NOT EXISTS meta_pixel_id TEXT DEFAULT '',
+          ADD COLUMN IF NOT EXISTS hospital_portal_url TEXT DEFAULT 'https://drvenkysanimalhospital.com/',
+          ADD COLUMN IF NOT EXISTS whatsapp_api_enabled BOOLEAN DEFAULT TRUE,
+          ADD COLUMN IF NOT EXISTS pos_pwa_enabled BOOLEAN DEFAULT TRUE
       `);
       // Sync genuine per-product images only (do not pad single-image products with other products' images)
       await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1794985042107_354062.webp","https://drvenkys.b-cdn.net/uploads/products/1794985042744_121957.webp"]'::jsonb WHERE sku = 'DV-1001'`);

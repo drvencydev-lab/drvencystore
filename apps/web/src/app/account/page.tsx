@@ -97,11 +97,18 @@ export default function AccountPage() {
           <h1 className="font-display text-2xl font-extrabold text-slate-900">Welcome, {session.user.fullName}</h1>
           <p className="text-xs text-slate-500">{session.user.email} • Roles: {session.user.roles.join(', ')}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {isStaff && (
             <>
-              <Link href="/pos" className="px-4 py-2 rounded-full bg-brand-green text-white text-xs font-bold">Open Retail POS</Link>
-              <Link href="/admin" className="px-4 py-2 rounded-full bg-brand-blue text-white text-xs font-bold">Open Admin CMS</Link>
+              {session.user.roles.some((r) => ['super_admin', 'business_owner', 'store_manager', 'cashier'].includes(r)) && (
+                <Link href="/pos" className="px-4 py-2 rounded-full bg-brand-green text-white text-xs font-bold">Open Retail POS</Link>
+              )}
+              {session.user.roles.some((r) => ['super_admin', 'business_owner', 'store_manager', 'inventory_manager', 'purchase_manager'].includes(r)) && (
+                <Link href="/inventory" className="px-4 py-2 rounded-full bg-brand-orange text-white text-xs font-bold">Open Inventory</Link>
+              )}
+              {session.user.roles.some((r) => ['super_admin', 'business_owner', 'store_manager'].includes(r)) && (
+                <Link href="/admin" className="px-4 py-2 rounded-full bg-brand-blue text-white text-xs font-bold">Open Admin CMS</Link>
+              )}
             </>
           )}
           <button onClick={() => setSession(null)} className="inline-flex items-center gap-1 px-4 py-2 rounded-full border border-slate-200 text-xs font-semibold text-slate-700">

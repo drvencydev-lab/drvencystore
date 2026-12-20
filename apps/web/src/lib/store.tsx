@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { trackEvent } from './api';
+import { apiFetch, trackEvent } from './api';
 
 export interface CartItem {
   productId: string;
@@ -69,9 +69,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (w) setWishlist(JSON.parse(w));
       if (cmp) setCompareIds(JSON.parse(cmp));
       if (rv) setRecentlyViewed(JSON.parse(rv));
-      if (auth) setSessionState(JSON.parse(auth));
+      if (auth) {
+        const parsed: AuthSession = JSON.parse(auth);
+        setSessionState(parsed);
+        if (parsed?.token) {
+          apiFetch('/api/v1/auth/me', { token: parsed.token })
+            .then((res) => {
+              if (res?.user) {
+                const refreshed = { token: parsed.token, user: res.user };
+                setSessionState(refreshed);
+                persist('dv_auth', refreshed);
+              }
+            })
+            .catch(() => {
+              setSessionState(null);
+              localStorage.removeItem('dv_auth');
+            });
+        }
+      }
       if (pin) setPincodeState(pin);
     } catch {}
+
+    const onExpired = () => {
+      setSessionState(null);
+    };
+    window.addEventListener('dv_auth_expired', onExpired);
+    return () => window.removeEventListener('dv_auth_expired', onExpired);
   }, []);
 
   const setPincode = (pin: string) => {

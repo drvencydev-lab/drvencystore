@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { DatabaseService } from '../../database/database.service';
 import { JwtAuthGuard, Roles, RolesGuard } from '../../common/auth.guard';
@@ -38,15 +38,44 @@ export class CrmController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('super_admin', 'business_owner', 'store_manager', 'cashier', 'marketing_manager')
   @Post('customers')
-  async upsertCustomer(@Body() body: { fullName: string; phone: string; email?: string; whatsappOptIn?: boolean }) {
+  async upsertCustomer(
+    @Body()
+    body: {
+      fullName: string;
+      phone: string;
+      email?: string;
+      whatsappOptIn?: boolean;
+      petName?: string;
+      species?: 'dog' | 'cat' | 'bird' | 'small_pet';
+      breed?: string;
+    },
+  ) {
+    const cleanName = body?.fullName?.trim();
+    const cleanPhone = body?.phone?.trim();
+    if (!cleanName || !cleanPhone) {
+      throw new BadRequestException('Customer fullName and phone are required');
+    }
     const { rows } = await this.db.query(
       `INSERT INTO customers (full_name, phone, email, whatsapp_opt_in)
        VALUES ($1,$2,$3,$4)
-       ON CONFLICT (phone) DO UPDATE SET full_name = EXCLUDED.full_name, email = COALESCE(EXCLUDED.email, customers.email)
+       ON CONFLICT (phone) DO UPDATE SET
+         full_name = EXCLUDED.full_name,
+         email = COALESCE(EXCLUDED.email, customers.email),
+         whatsapp_opt_in = EXCLUDED.whatsapp_opt_in
        RETURNING *`,
-      [body.fullName, body.phone, body.email || null, body.whatsappOptIn ?? true],
+      [cleanName, cleanPhone, body.email?.trim() || null, body.whatsappOptIn ?? true],
     );
-    return { customer: rows[0] };
+    const customer = rows[0];
+    let pet = null;
+    if (body.petName?.trim()) {
+      const pRes = await this.db.query(
+        `INSERT INTO pet_profiles (customer_id, pet_name, species, breed, personalisation_consent)
+         VALUES ($1,$2,$3,$4,TRUE) RETURNING *`,
+        [customer.id, body.petName.trim(), body.species || 'dog', body.breed?.trim() || null],
+      );
+      pet = pRes.rows[0];
+    }
+    return { customer, pet };
   }
 
   @Post('customers/:id/pets')

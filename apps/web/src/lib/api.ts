@@ -23,6 +23,12 @@ export async function apiFetch<T = any>(path: string, options: RequestInit & { t
     cache: options.cache || 'no-store',
   });
   if (!res.ok) {
+    if (res.status === 401 && options.token && typeof window !== 'undefined' && !path.includes('/auth/login')) {
+      try {
+        localStorage.removeItem('dv_auth');
+        window.dispatchEvent(new Event('dv_auth_expired'));
+      } catch {}
+    }
     let msg = `API error ${res.status}`;
     try {
       const err = await res.json();

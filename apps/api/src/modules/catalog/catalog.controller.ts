@@ -23,19 +23,42 @@ export class CatalogController {
   constructor(private readonly db: DatabaseService) {}
 
   @Get('categories')
-  async listCategories(@Query('petType') petType?: string) {
+  async listCategories(@Query('petType') petType?: string, @Query('includeAll') includeAll?: string) {
     const params: any[] = [];
-    let where = 'WHERE is_active = TRUE';
+    const conds: string[] = [];
+    if (includeAll !== 'true') conds.push('is_active = TRUE');
     if (petType && petType !== 'all') {
       params.push(petType);
-      where += ` AND (pet_type = $1 OR pet_type = 'all')`;
+      conds.push(`(pet_type = $1 OR pet_type = 'all')`);
     }
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
     const { rows } = await this.db.query(
       `SELECT c.*, (SELECT COUNT(*)::int FROM products p WHERE p.category_id = c.id AND p.status = 'active') AS product_count
        FROM categories c ${where} ORDER BY sort_order ASC, name ASC`,
       params,
     );
     return { categories: rows };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin', 'business_owner', 'store_manager')
+  @Patch('categories/:id')
+  async updateCategory(
+    @Param('id') id: string,
+    @Body() body: { isActive?: boolean; isFeatured?: boolean; name?: string; sortOrder?: number },
+  ) {
+    const { rows } = await this.db.query(
+      `UPDATE categories SET
+         is_active = COALESCE($2, is_active),
+         is_featured = COALESCE($3, is_featured),
+         name = COALESCE($4, name),
+         sort_order = COALESCE($5, sort_order)
+       WHERE id = $1 RETURNING *`,
+      [id, body.isActive ?? null, body.isFeatured ?? null, body.name ?? null, body.sortOrder ?? null],
+    );
+    if (!rows[0]) throw new NotFoundException('Category not found');
+    return { category: rows[0] };
   }
 
   @Get('brands')
