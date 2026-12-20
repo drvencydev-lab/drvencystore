@@ -110,7 +110,6 @@ export function CatalogView({
                   ['all', 'All'],
                   ['dog', 'Dogs'],
                   ['cat', 'Cats'],
-                  ['bird', 'Birds'],
                 ].map(([val, lbl]) => (
                   <button
                     key={val}

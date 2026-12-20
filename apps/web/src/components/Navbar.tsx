@@ -1,22 +1,23 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Award,
-  Bird,
   Bone,
   Cat,
+  CheckCircle2,
+  ChevronDown,
   Dog,
   Flame,
   Heart,
   HeartPulse,
   LayoutDashboard,
+  MapPin,
   Menu,
   PhoneCall,
   Scale,
-  Scissors,
   Search,
   ShieldCheck,
   ShoppingBag,
@@ -29,15 +30,46 @@ import {
 import { apiFetch, FALLBACK_LOGO, formatINR, LOGO_FULL_SRC } from '@/lib/api';
 import { useStore } from '@/lib/store';
 
-const NAV_LINKS = [
+interface NavDropdownItem {
+  label: string;
+  href: string;
+  sub?: string;
+}
+
+interface NavItem {
+  label: string;
+  href: string;
+  icon: any;
+  highlight?: boolean;
+  dropdown?: NavDropdownItem[];
+}
+
+const NAV_LINKS: NavItem[] = [
   { label: 'Shop All', href: '/shop', icon: ShoppingBag },
-  { label: 'Dogs', href: '/dogs', icon: Dog },
-  { label: 'Cats', href: '/cats', icon: Cat },
-  { label: 'Birds', href: '/birds', icon: Bird },
+  {
+    label: 'Dogs',
+    href: '/dogs',
+    icon: Dog,
+    dropdown: [
+      { label: 'Dog Dry & Wet Food', href: '/dog-food', sub: 'Breed, Puppy & Adult' },
+      { label: 'Dog Treats & Chews', href: '/treats', sub: 'Training & Dental' },
+      { label: 'Dog Vet Diets', href: '/veterinary-diets', sub: 'Renal, Mobility, Skin & Care' },
+      { label: 'Beds, Toys & Bowls', href: '/beds', sub: 'Orthopedic Comfort' },
+    ],
+  },
+  {
+    label: 'Cats',
+    href: '/cats',
+    icon: Cat,
+    dropdown: [
+      { label: 'Cat Dry & Wet Food', href: '/cat-food', sub: 'Kitten, Adult & Gravy' },
+      { label: 'Cat Vet Diets', href: '/veterinary-diets', sub: 'Urinary, Renal, Hairball & Care' },
+      { label: 'Cat Treats', href: '/treats', sub: 'Creamy & Crunchy' },
+    ],
+  },
   { label: 'Vet Diets', href: '/veterinary-diets', icon: HeartPulse },
+  { label: 'Medicine', href: '/healthcare', icon: ShieldCheck },
   { label: 'Treats', href: '/treats', icon: Bone },
-  { label: 'Grooming', href: '/grooming', icon: Scissors },
-  { label: 'Healthcare', href: '/healthcare', icon: ShieldCheck },
   { label: 'Brands', href: '/brands', icon: Award },
   { label: 'Offers', href: '/offers', icon: Flame, highlight: true },
 ];
@@ -45,11 +77,40 @@ const NAV_LINKS = [
 export function Navbar() {
   const router = useRouter();
   const pathname = usePathname();
-  const { cartCount, wishlist, compareIds, session } = useStore();
+  const { cartCount, wishlist, compareIds, session, pincode, setPincode } = useStore();
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState<any>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [logoSrc, setLogoSrc] = useState(LOGO_FULL_SRC);
+  const [scrolled, setScrolled] = useState(false);
+  const [openDropdown, setOpenDropdown] = useState<string | null>(null);
+  const [pinOpen, setPinOpen] = useState(false);
+  const [pinInput, setPinInput] = useState(pincode);
+  const [pinStatus, setPinStatus] = useState<any>(null);
+  const pinRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setPinInput(pincode);
+  }, [pincode]);
+
+  useEffect(() => {
+    const onScroll = () => {
+      setScrolled(window.scrollY > 40);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    const onClickOutside = (e: MouseEvent) => {
+      if (pinRef.current && !pinRef.current.contains(e.target as Node)) {
+        setPinOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    return () => document.removeEventListener('mousedown', onClickOutside);
+  }, []);
 
   useEffect(() => {
     const q = query.trim();
@@ -66,6 +127,12 @@ export function Navbar() {
     return () => clearTimeout(timer);
   }, [query]);
 
+  if (pathname?.startsWith('/pos')) {
+    return null;
+  }
+
+  const isStaff = Boolean(session?.user?.roles?.some((r) => r !== 'customer'));
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!query.trim()) return;
@@ -73,34 +140,62 @@ export function Navbar() {
     router.push(`/shop?search=${encodeURIComponent(query.trim())}`);
   };
 
+  const applyPincode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = pinInput.replace(/\D/g, '').slice(0, 6);
+    if (clean.length !== 6) {
+      setPinStatus({ error: 'Enter a valid 6-digit PIN code' });
+      return;
+    }
+    setPincode(clean);
+    try {
+      const res = await apiFetch(`/api/v1/orders/check-pincode/${clean}`);
+      setPinStatus(res);
+    } catch (err: any) {
+      setPinStatus({ error: err.message || 'Could not verify PIN code' });
+    }
+  };
+
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200/80 no-print">
-      {/* Top utility strip */}
-      <div className="bg-brand-ink text-white text-[11px] sm:text-xs py-1.5 px-4">
+    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200/80 shadow-sm/50 transition-all duration-200 no-print">
+      {/* Top utility strip (collapses smoothly on scroll) */}
+      <div
+        className={`bg-emerald-50 text-emerald-950 border-b border-emerald-200/70 text-[11px] sm:text-xs px-4 transition-all duration-200 overflow-hidden ${
+          scrolled ? 'max-h-0 py-0 opacity-0 border-b-0' : 'max-h-12 py-1.5 opacity-100'
+        }`}
+      >
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
-          <p className="truncate">
-            Free Pan-India Shipping above ₹999 • Same-Day Hyderabad Dispatch before 2 PM IST
+          <p className="truncate font-medium">
+            Free Pan-India Shipping above <span className="text-brand-orange font-bold">₹999</span> • Same-Day Hyderabad Dispatch before 2 PM IST
           </p>
           <div className="hidden md:flex items-center gap-4 shrink-0">
-            <a href="tel:+917386090707" className="inline-flex items-center gap-1 hover:text-brand-orange transition">
-              <PhoneCall className="w-3.5 h-3.5" /> +91 73860 90707
+            <a href="tel:+917386090707" className="inline-flex items-center gap-1 text-emerald-900 hover:text-brand-orange font-semibold transition">
+              <PhoneCall className="w-3.5 h-3.5 text-brand-orange" /> +91 73860 90707
             </a>
-            <Link href="/pos" className="inline-flex items-center gap-1 text-emerald-300 hover:text-white font-semibold">
-              <Store className="w-3.5 h-3.5" /> Retail POS
-            </Link>
-            <Link href="/inventory" className="inline-flex items-center gap-1 text-amber-300 hover:text-white font-semibold">
-              Inventory
-            </Link>
-            <Link href="/admin" className="inline-flex items-center gap-1 text-sky-300 hover:text-white font-semibold">
-              <LayoutDashboard className="w-3.5 h-3.5" /> Admin CMS
-            </Link>
+            {isStaff && (
+              <>
+                <Link href="/pos" className="inline-flex items-center gap-1 text-brand-green-dark hover:underline font-semibold">
+                  <Store className="w-3.5 h-3.5" /> Retail POS
+                </Link>
+                <Link href="/inventory" className="inline-flex items-center gap-1 text-amber-700 hover:underline font-semibold">
+                  Inventory
+                </Link>
+                <Link href="/admin" className="inline-flex items-center gap-1 text-brand-blue hover:underline font-semibold">
+                  <LayoutDashboard className="w-3.5 h-3.5" /> Admin CMS
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </div>
 
       {/* Main bar */}
-      <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+      <div
+        className={`max-w-7xl mx-auto px-4 flex items-center justify-between gap-3 sm:gap-4 transition-all duration-200 ${
+          scrolled ? 'py-1.5' : 'py-2.5 sm:py-3'
+        }`}
+      >
+        <div className="flex items-center gap-2.5 sm:gap-3">
           <button
             type="button"
             onClick={() => setMenuOpen(!menuOpen)}
@@ -115,9 +210,90 @@ export function Navbar() {
               src={logoSrc}
               onError={() => setLogoSrc(FALLBACK_LOGO)}
               alt="Dr. Venky's Pet Store"
-              className="h-10 sm:h-12 w-auto object-contain rounded-lg"
+              className={`w-auto object-contain rounded-lg transition-all duration-200 ${
+                scrolled ? 'h-10 sm:h-11' : 'h-12 sm:h-14'
+              }`}
             />
           </Link>
+
+          {/* Delivery PIN Code Selector */}
+          <div className="relative" ref={pinRef}>
+            <button
+              type="button"
+              onClick={() => setPinOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-orange-50/90 hover:bg-orange-100/80 border border-orange-200/80 text-left transition"
+              title="Select Delivery PIN Code"
+            >
+              <MapPin className="w-4 h-4 text-brand-orange shrink-0" />
+              <div className="leading-tight hidden sm:block">
+                <div className="text-[10px] text-slate-500 font-medium">Deliver to</div>
+                <div className="text-xs font-bold text-slate-900 flex items-center gap-0.5">
+                  {pincode} <ChevronDown className="w-3 h-3 text-slate-500" />
+                </div>
+              </div>
+              <span className="sm:hidden text-xs font-bold text-slate-900">{pincode}</span>
+            </button>
+
+            {pinOpen && (
+              <div className="absolute left-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-50 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-900">Select Delivery PIN Code</span>
+                  <button type="button" onClick={() => setPinOpen(false)} className="text-slate-400 hover:text-slate-600">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <form onSubmit={applyPincode} className="flex gap-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
+                    placeholder="e.g. 500091"
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-brand-green"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-2 rounded-xl bg-brand-orange hover:bg-brand-orange-dark text-white text-xs font-bold"
+                  >
+                    Apply
+                  </button>
+                </form>
+                {pinStatus?.error && <p className="text-[11px] text-rose-600 font-semibold">{pinStatus.error}</p>}
+                {pinStatus && !pinStatus.error && (
+                  <p className="text-[11px] text-emerald-700 font-semibold flex items-start gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      {pinStatus.sameDayEligible
+                        ? `Same-Day Hyderabad Dispatch (${pinStatus.zoneName})`
+                        : `Delivery in ${pinStatus.estimatedDays} • Free above ₹${pinStatus.freeAbove}`}
+                    </span>
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-100">
+                  {[
+                    ['500091', 'Hydershakote'],
+                    ['500034', 'Banjara Hills'],
+                    ['500081', 'Madhapur'],
+                    ['560001', 'Bengaluru'],
+                  ].map(([pin, area]) => (
+                    <button
+                      key={pin}
+                      type="button"
+                      onClick={() => {
+                        setPinInput(pin);
+                        setPincode(pin);
+                        setPinStatus(null);
+                      }}
+                      className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-[10px] font-semibold text-slate-700"
+                    >
+                      {pin} ({area})
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Autocomplete Search */}
@@ -129,11 +305,13 @@ export function Navbar() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search Royal Canin, Farmina, cat litter, bird food, vet diets..."
-              className="w-full pl-10 pr-24 py-2.5 rounded-full bg-slate-100/90 border border-slate-200 focus:bg-white focus:border-brand-green focus:outline-none text-sm"
+              className={`w-full pl-10 pr-24 rounded-full bg-slate-100/90 border border-slate-200 focus:bg-white focus:border-brand-green focus:outline-none text-sm transition-all ${
+                scrolled ? 'py-1.5' : 'py-2.5'
+              }`}
             />
             <button
               type="submit"
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 px-4 py-1.5 rounded-full bg-brand-green hover:bg-brand-green-dark text-white text-xs font-semibold transition"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 px-4 py-1 rounded-full bg-brand-green hover:bg-brand-green-dark text-white text-xs font-semibold transition"
             >
               Search
             </button>
@@ -165,8 +343,8 @@ export function Navbar() {
         </div>
 
         {/* Right actions */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          <Link href="/compare" className="hidden sm:inline-flex relative p-2.5 rounded-xl hover:bg-slate-100 text-slate-700" title="Compare">
+        <div className="flex items-center gap-1.5 sm:gap-2.5">
+          <Link href="/compare" className="hidden sm:inline-flex relative p-2 rounded-xl hover:bg-slate-100 text-slate-700" title="Compare">
             <Scale className="w-5 h-5" />
             {compareIds.length > 0 && (
               <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-brand-blue text-white text-[10px] font-bold grid place-items-center">
@@ -175,7 +353,7 @@ export function Navbar() {
             )}
           </Link>
 
-          <Link href="/wishlist" className="relative p-2.5 rounded-xl hover:bg-slate-100 text-slate-700" title="Wishlist">
+          <Link href="/wishlist" className="relative p-2 rounded-xl hover:bg-slate-100 text-slate-700" title="Wishlist">
             <Heart className="w-5 h-5" />
             {wishlist.length > 0 && (
               <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-bold grid place-items-center">
@@ -184,7 +362,7 @@ export function Navbar() {
             )}
           </Link>
 
-          <Link href="/account" className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-slate-700 text-sm font-medium">
+          <Link href="/account" className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:bg-slate-100 text-slate-700 text-sm font-medium">
             <User className="w-4 h-4" />
             <span>{session ? session.user.fullName.split(' ')[0] : 'Account'}</span>
           </Link>
@@ -201,7 +379,7 @@ export function Navbar() {
       </div>
 
       {/* Mobile & Tablet Native-App Search + Quick Swipe Pills */}
-      <div className="md:hidden border-t border-slate-100 px-4 py-2.5 space-y-2 bg-white">
+      <div className={`md:hidden border-t border-slate-100 px-4 bg-white transition-all ${scrolled ? 'py-1.5 space-y-1.5' : 'py-2.5 space-y-2'}`}>
         <form onSubmit={handleSearch} className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
@@ -209,42 +387,16 @@ export function Navbar() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search Royal Canin, cat food, bird seeds..."
-            className="w-full pl-10 pr-20 py-2.5 rounded-full bg-slate-100 border border-slate-200/80 text-sm focus:bg-white focus:border-[#0B6B44] focus:outline-none"
+            className="w-full pl-10 pr-20 py-2 rounded-full bg-slate-100 border border-slate-200/80 text-sm focus:bg-white focus:border-brand-green focus:outline-none"
           />
           <button
             type="submit"
-            className="absolute right-1.5 top-1/2 -translate-y-1/2 px-3.5 py-1.5 rounded-full bg-[#0B6B44] text-white text-xs font-bold"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 px-3.5 py-1 rounded-full bg-brand-green text-white text-xs font-bold"
           >
             Go
           </button>
         </form>
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {NAV_LINKS.map((item) => {
-            const Icon = item.icon;
-            const isActive = pathname === item.href;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border ${
-                  isActive
-                    ? 'bg-[#0B6B44] text-white border-[#0B6B44]'
-                    : item.highlight
-                    ? 'bg-brand-orange text-white border-brand-orange'
-                    : 'bg-slate-50 text-slate-700 border-slate-200'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Category nav bar (Desktop & Tablet Landscape) */}
-      <nav className="hidden lg:block border-t border-slate-100 bg-slate-50/70">
-        <div className="max-w-7xl mx-auto px-4 flex items-center justify-between gap-4 py-2">
+        {!scrolled && (
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             {NAV_LINKS.map((item) => {
               const Icon = item.icon;
@@ -253,22 +405,79 @@ export function Navbar() {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B6B44]/40 ${
+                  className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border ${
                     isActive
-                      ? 'bg-[#0B6B44] text-white shadow-sm'
+                      ? 'bg-brand-green text-white border-brand-green'
                       : item.highlight
-                      ? 'bg-brand-orange text-white shadow-sm hover:bg-brand-orange-dark'
-                      : 'text-slate-700 hover:bg-white hover:text-[#0B6B44] hover:shadow-sm'
+                      ? 'bg-brand-orange text-white border-brand-orange'
+                      : 'bg-slate-50 text-slate-700 border-slate-200'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <Icon className="w-3.5 h-3.5" />
                   <span>{item.label}</span>
                 </Link>
               );
             })}
           </div>
+        )}
+      </div>
 
-          <div className="hidden xl:flex items-center gap-2 text-[11px] font-semibold text-[#0B6B44] bg-emerald-50 border border-emerald-200/70 px-3 py-1 rounded-full shrink-0">
+      {/* Category nav bar with Dogs & Cats dropdowns (Desktop & Tablet Landscape) */}
+      <nav className="hidden lg:block border-t border-slate-100 bg-slate-50/70">
+        <div className={`max-w-7xl mx-auto px-4 flex items-center justify-between gap-4 transition-all duration-200 ${scrolled ? 'py-1.5' : 'py-2.5'}`}>
+          <div className="flex items-center gap-1.5">
+            {NAV_LINKS.map((item) => {
+              const Icon = item.icon;
+              const isActive = pathname === item.href;
+              const hasDropdown = Boolean(item.dropdown?.length);
+
+              return (
+                <div
+                  key={item.href}
+                  className="relative"
+                  onMouseEnter={() => hasDropdown && setOpenDropdown(item.label)}
+                  onMouseLeave={() => hasDropdown && setOpenDropdown(null)}
+                >
+                  <Link
+                    href={item.href}
+                    className={`inline-flex items-center gap-2 px-4 rounded-full text-sm font-semibold whitespace-nowrap transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-green/40 ${
+                      scrolled ? 'py-1.5' : 'py-2'
+                    } ${
+                      isActive
+                        ? 'bg-brand-green text-white shadow-sm'
+                        : item.highlight
+                        ? 'bg-brand-orange text-white shadow-sm hover:bg-brand-orange-dark'
+                        : 'text-slate-700 hover:bg-sky-100/90 hover:text-brand-blue hover:shadow-sm'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{item.label}</span>
+                    {hasDropdown && <ChevronDown className="w-3.5 h-3.5 opacity-70" />}
+                  </Link>
+
+                  {hasDropdown && openDropdown === item.label && (
+                    <div className="absolute left-0 top-full pt-1.5 z-50">
+                      <div className="w-64 bg-white rounded-2xl shadow-xl border border-slate-200 p-2 space-y-0.5">
+                        {item.dropdown!.map((sub) => (
+                          <Link
+                            key={sub.href + sub.label}
+                            href={sub.href}
+                            onClick={() => setOpenDropdown(null)}
+                            className="block px-3 py-2 rounded-xl hover:bg-sky-50 transition group"
+                          >
+                            <div className="text-xs font-bold text-slate-800 group-hover:text-brand-blue">{sub.label}</div>
+                            {sub.sub && <div className="text-[11px] text-slate-500">{sub.sub}</div>}
+                          </Link>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden xl:flex items-center gap-2 text-[11px] font-semibold text-brand-green-dark bg-emerald-50 border border-emerald-200/70 px-3 py-1 rounded-full shrink-0">
             <Truck className="w-3.5 h-3.5" />
             <span>Free Delivery ₹999+</span>
           </div>
@@ -277,7 +486,7 @@ export function Navbar() {
 
       {/* Mobile Drawer */}
       {menuOpen && (
-        <div className="lg:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-3">
+        <div className="lg:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-3 max-h-[75vh] overflow-y-auto">
           <form onSubmit={handleSearch} className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -294,17 +503,26 @@ export function Navbar() {
                 key={item.href}
                 href={item.href}
                 onClick={() => setMenuOpen(false)}
-                className="px-3 py-2 rounded-xl bg-slate-50 text-sm font-semibold text-slate-800"
+                className={`px-3 py-2 rounded-xl text-sm font-semibold ${
+                  item.highlight ? 'bg-brand-orange-soft text-brand-orange-dark' : 'bg-slate-50 text-slate-800'
+                }`}
               >
                 {item.label}
               </Link>
             ))}
-            <Link href="/pos" onClick={() => setMenuOpen(false)} className="px-3 py-2 rounded-xl bg-brand-green-soft text-sm font-semibold text-brand-green-dark">
-              Retail POS
-            </Link>
-            <Link href="/admin" onClick={() => setMenuOpen(false)} className="px-3 py-2 rounded-xl bg-brand-blue-soft text-sm font-semibold text-brand-blue">
-              Admin CMS
-            </Link>
+            {isStaff && (
+              <>
+                <Link href="/pos" onClick={() => setMenuOpen(false)} className="px-3 py-2 rounded-xl bg-brand-green-soft text-sm font-semibold text-brand-green-dark">
+                  Retail POS
+                </Link>
+                <Link href="/inventory" onClick={() => setMenuOpen(false)} className="px-3 py-2 rounded-xl bg-amber-50 text-sm font-semibold text-amber-800">
+                  Inventory
+                </Link>
+                <Link href="/admin" onClick={() => setMenuOpen(false)} className="px-3 py-2 rounded-xl bg-brand-blue-soft text-sm font-semibold text-brand-blue">
+                  Admin CMS
+                </Link>
+              </>
+            )}
           </div>
         </div>
       )}

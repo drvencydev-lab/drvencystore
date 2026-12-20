@@ -10,6 +10,8 @@ export function MobileBottomNav() {
   const pathname = usePathname();
   const { wishlist } = useStore();
 
+  if (pathname?.startsWith('/pos')) return null;
+
   const isStaffRoute =
     pathname?.startsWith('/pos') ||
     pathname?.startsWith('/inventory') ||

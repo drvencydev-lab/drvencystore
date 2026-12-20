@@ -68,7 +68,7 @@ export default function PosPage() {
     try {
       const [d, p, h] = await Promise.all([
         apiFetch('/api/v1/pos/dashboard', { token }),
-        apiFetch('/api/v1/catalog/products?limit=60', { token }),
+        apiFetch('/api/v1/catalog/products?limit=200', { token }),
         apiFetch('/api/v1/pos/held-bills', { token }),
       ]);
       setDash(d);
@@ -140,6 +140,7 @@ export default function PosPage() {
 
   const subtotal = cart.reduce((s, i) => s + i.unitPrice * i.quantity * (1 - i.discountPercent / 100), 0);
   const grandTotal = Math.max(0, Number((subtotal - billDiscount + deliveryCharge).toFixed(2)));
+  const estimatedTax = Number(((grandTotal * 18) / 118).toFixed(2));
 
   const handleHoldBill = async () => {
     if (!cart.length) return;
@@ -258,9 +259,22 @@ export default function PosPage() {
     }
   };
 
-  const filteredProducts = products.filter((p) =>
-    !search.trim() ? true : p.name.toLowerCase().includes(search.toLowerCase()) || p.sku.toLowerCase().includes(search.toLowerCase()),
-  );
+  const filteredProducts = products.filter((p) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const haystack = [
+      p.name,
+      p.sku,
+      p.brand_name,
+      p.category_name,
+      ...(p.variants || []).map((v: any) => `${v.sku || ''} ${v.variant_name || ''} ${v.barcode || ''}`),
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return tokens.every((t) => haystack.includes(t));
+  });
 
   return (
     <div className="min-h-screen bg-slate-100 p-3 md:p-5 space-y-4">
@@ -312,8 +326,8 @@ export default function PosPage() {
 
       {/* Main Counter Grid */}
       <div className="grid lg:grid-cols-12 gap-4 no-print">
-        {/* Left: Barcode + Search + Product Grid */}
-        <div className="lg:col-span-7 space-y-3">
+        {/* Left: Barcode + Instant Search + Product Grid with Thumbnails */}
+        <div className="lg:col-span-6 space-y-3">
           <div className="bg-white rounded-2xl border border-slate-200 p-3 grid sm:grid-cols-2 gap-2.5">
             <form onSubmit={handleBarcodeScan} className="relative">
               <Barcode className="w-4 h-4 text-brand-green absolute left-3 top-1/2 -translate-y-1/2" />
@@ -331,42 +345,50 @@ export default function PosPage() {
                 ref={searchRef}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search products (F2)..."
-                className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none"
+                placeholder="Type 2+ letters: name, brand, SKU (F2)..."
+                className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-brand-green focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[58vh] overflow-y-auto pr-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[65vh] overflow-y-auto pr-1">
             {filteredProducts.map((p) => {
               const variants = p.variants || [];
               if (!variants.length) return null;
               const v0 = variants[0];
               const avail0 = Number(v0.stock_on_hand - v0.stock_reserved);
+              const thumb = (Array.isArray(p.images) && p.images[0]) || FAVICON_MARK_SRC;
               return (
                 <div
                   key={p.id}
-                  className="bg-white rounded-2xl border border-slate-200 p-3 hover:border-brand-green hover:shadow-md transition flex flex-col justify-between min-h-[130px]"
+                  className="bg-white rounded-2xl border border-slate-200 p-3 hover:border-brand-green hover:shadow-md transition flex flex-col justify-between gap-2"
                 >
                   <button
                     type="button"
                     disabled={avail0 <= 0}
                     onClick={() => addVariantToCart(v0, p.name)}
-                    className="text-left disabled:opacity-50"
+                    className="flex items-start gap-2.5 text-left disabled:opacity-50"
                   >
-                    <div className="flex items-center justify-between gap-1 flex-wrap">
-                      <span className="text-[10px] font-mono text-slate-400">
-                        {v0.sku} • Avail: {avail0}
-                      </span>
-                      {Number(v0.stock_reserved || 0) > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[9px] font-bold">
-                          Online Held: {v0.stock_reserved}
+                    <img
+                      src={thumb}
+                      alt={p.name}
+                      className="w-12 h-12 rounded-xl object-contain bg-slate-50 border border-slate-100 p-1 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1 flex-wrap">
+                        <span className="text-[10px] font-mono text-slate-400 truncate">
+                          {v0.sku} • Avail: {avail0}
                         </span>
-                      )}
+                        {Number(v0.stock_reserved || 0) > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[9px] font-bold">
+                            Held: {v0.stock_reserved}
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-display font-bold text-xs text-slate-900 line-clamp-2 mt-0.5">{p.name}</div>
                     </div>
-                    <div className="font-display font-bold text-xs text-slate-900 line-clamp-2 mt-0.5">{p.name}</div>
                   </button>
-                  <div className="mt-2 space-y-1.5">
+                  <div className="space-y-1.5">
                     {variants.length > 1 ? (
                       <div className="flex flex-wrap gap-1">
                         {variants.map((vr: any) => (
@@ -387,7 +409,7 @@ export default function PosPage() {
                         type="button"
                         disabled={avail0 <= 0}
                         onClick={() => addVariantToCart(v0, p.name)}
-                        className="w-full text-left text-sm font-extrabold text-brand-green tabular-nums"
+                        className="w-full text-right text-sm font-extrabold text-brand-green tabular-nums"
                       >
                         {formatINR(v0.sale_price ?? v0.selling_price)}
                       </button>
@@ -431,12 +453,12 @@ export default function PosPage() {
           )}
         </div>
 
-        {/* Right: Billing Cart & Payment */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-4 flex flex-col justify-between space-y-4">
+        {/* Right: Larger, Clearer Billing Panel */}
+        <div className="lg:col-span-6 bg-white rounded-3xl border-2 border-slate-200 p-5 flex flex-col justify-between space-y-4 shadow-sm">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
-                <ShoppingBag className="w-4 h-4 text-brand-green" /> Current Bill ({cart.length})
+              <h2 className="font-display font-extrabold text-lg text-slate-900 flex items-center gap-2">
+                <ShoppingBag className="w-5 h-5 text-brand-green" /> Current Bill ({cart.length} items)
               </h2>
               <div className="flex gap-1.5">
                 <button onClick={handleHoldBill} disabled={!cart.length} className="px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 text-xs font-semibold inline-flex items-center gap-1">
@@ -507,9 +529,29 @@ export default function PosPage() {
               </div>
             )}
 
-            <div className="flex items-center justify-between text-xl font-extrabold text-slate-900">
-              <span>Grand Total</span>
-              <span className="text-brand-green tabular-nums">{formatINR(grandTotal)}</span>
+            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-sm font-semibold text-slate-700">
+                <span>Subtotal</span>
+                <span className="tabular-nums">{formatINR(subtotal)}</span>
+              </div>
+              <div className="flex items-center justify-between text-base font-bold text-brand-orange-dark">
+                <span>Discount</span>
+                <span className="tabular-nums">- {formatINR(billDiscount)}</span>
+              </div>
+              <div className="flex items-center justify-between text-sm font-bold text-slate-700">
+                <span>Incl. GST (18% Tax)</span>
+                <span className="tabular-nums">{formatINR(estimatedTax)}</span>
+              </div>
+              {deliveryCharge > 0 && (
+                <div className="flex items-center justify-between text-sm font-semibold text-slate-700">
+                  <span>Delivery Charge</span>
+                  <span className="tabular-nums">+ {formatINR(deliveryCharge)}</span>
+                </div>
+              )}
+              <div className="pt-2.5 border-t border-slate-200 flex items-center justify-between">
+                <span className="text-lg font-extrabold text-slate-900">GRAND TOTAL</span>
+                <span className="text-3xl font-extrabold text-brand-green tabular-nums">{formatINR(grandTotal)}</span>
+              </div>
             </div>
 
             <button

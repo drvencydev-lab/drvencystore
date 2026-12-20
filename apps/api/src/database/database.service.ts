@@ -126,6 +126,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy, DbClient 
       await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1782213189125_551860.webp"]'::jsonb WHERE sku = 'DV-1008'`);
       await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1772261357353_277131.webp","https://drvenkys.b-cdn.net/uploads/products/1772261358104_868857.webp"]'::jsonb WHERE sku = 'DV-1009'`);
       await this.query(`UPDATE products SET images = '["/images/bird-food.jpg"]'::jsonb WHERE sku = 'DV-1010'`);
+      await this.query(`UPDATE categories SET is_active = FALSE WHERE slug = 'bird-food'`);
       await this.query(`UPDATE products SET images = '["/images/pet-bed.jpg"]'::jsonb WHERE sku = 'DV-1011'`);
       await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1789568440677_357345.webp"]'::jsonb WHERE sku = 'DV-1012'`);
       await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1793798449892_666315.webp"]'::jsonb WHERE sku = 'DV-1013'`);
@@ -262,7 +263,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy, DbClient 
     const cats = [
       ['Dog Food', 'dog-food', 'dog', 1, true],
       ['Cat Food', 'cat-food', 'cat', 2, true],
-      ['Bird Food', 'bird-food', 'bird', 3, true],
+      ['Bird Food', 'bird-food', 'bird', 3, false],
       ['Veterinary Diets', 'veterinary-diets', 'all', 4, true],
       ['Treats & Chews', 'treats', 'all', 5, true],
       ['Grooming', 'grooming', 'all', 6, true],

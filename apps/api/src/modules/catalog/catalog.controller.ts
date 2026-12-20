@@ -55,8 +55,8 @@ export class CatalogController {
     const [prods, brands, cats] = await Promise.all([
       this.db.query(
         `SELECT p.id, p.name, p.slug, p.selling_price, p.sale_price, p.images, p.pet_type, b.name AS brand_name
-         FROM products p LEFT JOIN brands b ON b.id = p.brand_id
-         WHERE p.status = 'active' AND (p.name ILIKE $1 OR p.sku ILIKE $1 OR p.barcode ILIKE $1)
+         FROM products p LEFT JOIN brands b ON b.id = p.brand_id LEFT JOIN categories c ON c.id = p.category_id
+         WHERE p.status = 'active' AND (c.id IS NULL OR c.is_active = TRUE) AND (p.name ILIKE $1 OR p.sku ILIKE $1 OR p.barcode ILIKE $1)
          ORDER BY p.is_best_seller DESC LIMIT 8`,
         [like],
       ),
@@ -100,7 +100,10 @@ export class CatalogController {
   ) {
     const params: any[] = [];
     const conds: string[] = [];
-    if (includeAll !== 'true') conds.push(`p.status = 'active'`);
+    if (includeAll !== 'true') {
+      conds.push(`p.status = 'active'`);
+      conds.push(`(c.id IS NULL OR c.is_active = TRUE)`);
+    }
 
     if (petType && petType !== 'all') {
       params.push(petType);

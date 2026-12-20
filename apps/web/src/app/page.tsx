@@ -6,11 +6,12 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
-  Bird,
   BookOpen,
+  Building2,
   Cat,
   CheckCircle2,
   Dog,
+  ExternalLink,
   HeartPulse,
   Instagram,
   MessageCircle,
@@ -19,6 +20,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Star,
+  Stethoscope,
   Tag,
 } from 'lucide-react';
 import { apiFetch, formatINR } from '@/lib/api';
@@ -29,11 +31,10 @@ const FILTER_TABS = [
   { label: 'All', slug: 'all' },
   { label: 'Dog Food', slug: 'dog-food' },
   { label: 'Cat Food', slug: 'cat-food' },
-  { label: 'Bird Food', slug: 'bird-food' },
   { label: 'Vet Diets', slug: 'veterinary-diets' },
   { label: 'Treats', slug: 'treats' },
   { label: 'Grooming', slug: 'grooming' },
-  { label: 'Healthcare', slug: 'healthcare' },
+  { label: 'Medicine', slug: 'healthcare' },
 ];
 
 export default function HomePage() {
@@ -41,7 +42,7 @@ export default function HomePage() {
   const [products, setProducts] = useState<any[]>([]);
   const [brands, setBrands] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
-  const [catPetFilter, setCatPetFilter] = useState<'all' | 'dog' | 'cat' | 'bird'>('all');
+  const [catPetFilter, setCatPetFilter] = useState<'all' | 'dog' | 'cat'>('all');
   const [cms, setCms] = useState<any>(null);
   const [activeFilter, setActiveFilter] = useState('all');
   const [sortBy, setSortBy] = useState<'featured' | 'price_asc' | 'price_desc'>('featured');
@@ -72,15 +73,6 @@ export default function HomePage() {
       href: '/cats',
       image: 'https://drvenkys.b-cdn.net/uploads/products/1782213189125_551860.webp',
       bg: 'from-orange-50 via-white to-amber-50',
-    },
-    {
-      badge: 'Avian Care',
-      title: 'Dust-Free Bird Seed & Pellets',
-      subtitle: 'Budgies, Cockatiels & Lovebirds',
-      cta: 'Shop Bird Supplies',
-      href: '/birds',
-      image: '/images/bird-food.jpg',
-      bg: 'from-emerald-50 via-white to-teal-50',
     },
     {
       badge: 'Comfort & Care',
@@ -194,25 +186,25 @@ export default function HomePage() {
 
   return (
     <div className="bg-white text-slate-900">
-      {/* 1. CONTAINED FOREST-GREEN EDITORIAL HERO */}
-      <section className="max-w-7xl mx-auto px-4 pt-5 pb-10">
-        <div className="relative overflow-hidden rounded-[32px] bg-gradient-to-br from-[#0B6B44] via-[#095E3B] to-[#06472C] text-white p-7 sm:p-11 lg:p-14 shadow-2xl shadow-emerald-950/15">
+      {/* 1. LIGHT EDITORIAL HERO BANNER */}
+      <section className="max-w-7xl mx-auto px-4 pt-5 pb-8">
+        <div className="relative overflow-hidden rounded-[32px] bg-gradient-to-br from-emerald-100/90 via-teal-50/90 to-orange-100/80 border border-emerald-300/80 text-slate-900 p-7 sm:p-11 lg:p-14 shadow-lg shadow-emerald-900/5">
           {/* Subtle decorative paw watermarks */}
-          <PawPrint className="w-40 h-40 text-white/[0.05] absolute -top-6 -left-6 -rotate-12 pointer-events-none" />
-          <PawPrint className="w-56 h-56 text-white/[0.04] absolute bottom-2 left-1/3 rotate-12 pointer-events-none" />
+          <PawPrint className="w-40 h-40 text-brand-green/[0.06] absolute -top-6 -left-6 -rotate-12 pointer-events-none" />
+          <PawPrint className="w-56 h-56 text-brand-orange/[0.05] absolute bottom-2 left-1/3 rotate-12 pointer-events-none" />
 
           <div className="relative grid lg:grid-cols-12 gap-8 items-center">
             <div className="lg:col-span-7 space-y-6">
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 border border-white/15 text-xs font-semibold text-emerald-100">
-                <ShieldCheck className="w-4 h-4 text-[#FACC15]" />
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-emerald-200 text-xs font-semibold text-brand-green-dark shadow-sm">
+                <ShieldCheck className="w-4 h-4 text-brand-orange" />
                 Veterinary-Curated • Dr. Venky&apos;s Animal Hospital, Hyderabad
               </div>
 
-              <h1 className="font-display text-3xl sm:text-5xl lg:text-[52px] font-extrabold tracking-tight leading-[1.08]">
+              <h1 className="font-display text-3xl sm:text-5xl lg:text-[52px] font-extrabold tracking-tight leading-[1.08] text-slate-900">
                 {heroBanner?.title || 'Everything Your Pet Needs For A Happier & Healthier Life'}
               </h1>
 
-              <p className="text-emerald-100/90 text-sm sm:text-base max-w-xl leading-relaxed">
+              <p className="text-slate-600 text-sm sm:text-base max-w-xl leading-relaxed">
                 {heroBanner?.subtitle ||
                   'We believe pets deserve more than just care — they deserve authentic nutrition, veterinary-trusted essentials, and same-day Hyderabad delivery.'}
               </p>
@@ -220,15 +212,15 @@ export default function HomePage() {
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <Link
                   href={heroBanner?.cta_href || '/shop'}
-                  className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full bg-brand-orange hover:bg-brand-orange-dark text-white font-bold text-sm shadow-lg shadow-orange-950/30 transition active:scale-95"
+                  className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full bg-brand-orange hover:bg-brand-orange-dark text-white font-bold text-sm shadow-lg shadow-orange-500/25 transition active:scale-95"
                 >
                   {heroBanner?.cta_label || 'Shop Premium Collection'} <ArrowRight className="w-4 h-4" />
                 </Link>
                 <Link
                   href="/veterinary-diets"
-                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold text-sm transition"
+                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-white hover:bg-emerald-50 border border-emerald-200 text-brand-green-dark font-semibold text-sm shadow-sm transition"
                 >
-                  <HeartPulse className="w-4 h-4 text-[#FACC15]" /> Vet Diets
+                  <HeartPulse className="w-4 h-4 text-brand-orange" /> Vet Diets
                 </Link>
               </div>
 
@@ -238,8 +230,8 @@ export default function HomePage() {
                   {['PS', 'KR', 'AR', 'MK'].map((initials, i) => (
                     <div
                       key={initials}
-                      className={`w-9 h-9 rounded-full border-2 border-[#095E3B] flex items-center justify-center text-[11px] font-bold ${
-                        ['bg-amber-300 text-slate-900', 'bg-sky-300 text-slate-900', 'bg-orange-300 text-slate-900', 'bg-emerald-300 text-slate-900'][i]
+                      className={`w-9 h-9 rounded-full border-2 border-white flex items-center justify-center text-[11px] font-bold shadow-sm ${
+                        ['bg-amber-200 text-slate-900', 'bg-sky-200 text-slate-900', 'bg-orange-200 text-slate-900', 'bg-emerald-200 text-slate-900'][i]
                       }`}
                     >
                       {initials}
@@ -247,10 +239,10 @@ export default function HomePage() {
                   ))}
                 </div>
                 <div className="text-xs">
-                  <div className="flex items-center gap-1 font-bold text-white">
-                    <Star className="w-3.5 h-3.5 fill-[#FACC15] text-[#FACC15]" /> Rated 4.9/5
+                  <div className="flex items-center gap-1 font-bold text-slate-900">
+                    <Star className="w-3.5 h-3.5 fill-brand-orange text-brand-orange" /> Rated 4.9/5
                   </div>
-                  <div className="text-emerald-100/80">Loved by 12,000+ Hyderabad Pet Parents</div>
+                  <div className="text-slate-500">Loved by 12,000+ Hyderabad Pet Parents</div>
                 </div>
               </div>
             </div>
@@ -337,104 +329,79 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* 2. BEST DEALS FOR HAPPY PETS — 3-CARD PROMO STRIP */}
+      {/* 2. SHOP BY PET (DOGS & CATS) */}
       <section className="max-w-7xl mx-auto px-4 py-8">
-        <div className="flex items-center justify-between mb-6">
-          <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">Best Deals for Happy Pets</h2>
-          <div className="hidden sm:flex items-center gap-2">
-            <Link href="/offers" className="w-9 h-9 rounded-full border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-100">
-              <ArrowLeft className="w-4 h-4" />
-            </Link>
-            <Link href="/offers" className="w-9 h-9 rounded-full border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-100">
-              <ArrowRight className="w-4 h-4" />
-            </Link>
+        <div className="flex items-end justify-between gap-4 mb-6">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-widest text-brand-orange">Start Here</p>
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">Shop by Pet</h2>
           </div>
+          <Link href="/shop" className="text-xs font-bold text-brand-green hover:underline">
+            Explore All Pets →
+          </Link>
         </div>
 
-        <div className="grid md:grid-cols-3 gap-5">
-          {/* Deal 1: Sunny Yellow */}
-          <Link href="/dog-food" className="group relative overflow-hidden rounded-[24px] bg-gradient-to-br from-[#FACC15] to-[#F59E0B] p-6 text-slate-900 flex flex-col justify-between min-h-[205px] hover:shadow-xl transition">
-            <PawPrint className="w-24 h-24 text-slate-900/[0.06] absolute -top-4 left-1/3 -rotate-12 pointer-events-none" />
-            <PawPrint className="w-20 h-20 text-slate-900/[0.05] absolute -bottom-4 left-6 rotate-12 pointer-events-none" />
-            <img
-              src="https://drvenkys.b-cdn.net/uploads/products/1794985042107_354062.webp"
-              alt="Premium Dog Food"
-              className="w-28 h-28 object-contain absolute right-3 bottom-3 opacity-85 group-hover:scale-105 transition-transform duration-300 pointer-events-none drop-shadow-md rounded-xl"
-            />
-            <div className="relative z-10 flex items-start justify-between gap-4">
-              <div>
-                <span className="inline-block px-2.5 py-0.5 rounded-full bg-brand-orange text-white text-[10px] font-extrabold uppercase mb-2">
-                  Discount
-                </span>
-                <h3 className="font-display text-xl font-extrabold leading-tight">Premium Pet<br />Essentials</h3>
-                <p className="text-xs font-medium text-slate-800/85 mt-1 max-w-[160px]">Royal Canin, Farmina &amp; VetLife</p>
-              </div>
-              <div className="w-14 h-14 rounded-full bg-white/95 flex flex-col items-center justify-center shadow-sm shrink-0">
-                <span className="text-base font-extrabold leading-none">20%</span>
-                <span className="text-[9px] font-bold uppercase">Off</span>
-              </div>
+        <div className="grid sm:grid-cols-2 gap-5">
+          <Link
+            href="/dogs"
+            className="group relative overflow-hidden rounded-[28px] bg-gradient-to-br from-emerald-100/85 via-emerald-50/90 to-sky-100/75 border border-emerald-300/80 p-6 flex items-center justify-between gap-4 hover:shadow-xl hover:border-brand-green transition"
+          >
+            <div className="space-y-2 z-10">
+              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white border border-emerald-200 text-[11px] font-bold text-brand-green-dark">
+                <Dog className="w-3.5 h-3.5" /> Canines
+              </span>
+              <h3 className="font-display text-2xl font-extrabold text-slate-900 group-hover:text-brand-green transition">Dogs</h3>
+              <p className="text-xs text-slate-600 max-w-[210px]">Dry &amp; wet food, puppy nutrition, treats, grooming &amp; joint care.</p>
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-brand-orange pt-1">
+                Shop Dogs <ArrowRight className="w-3.5 h-3.5" />
+              </span>
             </div>
-            <span className="relative z-10 mt-5 inline-flex w-fit items-center gap-1.5 px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-bold group-hover:bg-slate-800">
-              Shop Now <ArrowRight className="w-3.5 h-3.5" />
-            </span>
+            <img
+              src="/images/pet-dog.jpg"
+              alt="Shop for Dogs"
+              className="w-32 h-32 sm:w-36 sm:h-36 rounded-2xl object-cover shadow-md group-hover:scale-105 transition-transform duration-300 shrink-0"
+            />
           </Link>
 
-          {/* Deal 2: Forest Green */}
-          <Link href="/beds" className="group relative overflow-hidden rounded-[24px] bg-gradient-to-br from-[#0D6E48] to-[#06472C] p-6 text-white flex flex-col justify-between min-h-[205px] hover:shadow-xl transition">
-            <PawPrint className="w-24 h-24 text-white/[0.07] absolute -top-4 left-1/3 -rotate-12 pointer-events-none" />
-            <PawPrint className="w-20 h-20 text-white/[0.06] absolute -bottom-4 left-6 rotate-12 pointer-events-none" />
-            <img
-              src="/images/pet-bed.jpg"
-              alt="Orthopedic Pet Bed"
-              className="w-28 h-28 object-cover absolute right-3 bottom-3 opacity-95 group-hover:scale-105 transition-transform duration-300 pointer-events-none drop-shadow-md rounded-2xl"
-            />
-            <div className="relative z-10 flex items-start justify-between gap-4">
-              <div>
-                <h3 className="font-display text-xl font-extrabold leading-tight">Sleep Better,<br />Every Day</h3>
-                <p className="text-xs text-emerald-100/90 mt-1 max-w-[165px]">Orthopedic beds &amp; soft comfort</p>
-              </div>
-              <div className="w-14 h-14 rounded-full bg-[#FACC15] text-slate-900 flex flex-col items-center justify-center shadow-sm shrink-0">
-                <span className="text-base font-extrabold leading-none">30%</span>
-                <span className="text-[9px] font-bold uppercase">Off</span>
-              </div>
+          <Link
+            href="/cats"
+            className="group relative overflow-hidden rounded-[28px] bg-gradient-to-br from-orange-100/85 via-amber-50/90 to-orange-100/75 border border-orange-300/80 p-6 flex items-center justify-between gap-4 hover:shadow-xl hover:border-brand-orange transition"
+          >
+            <div className="space-y-2 z-10">
+              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white border border-orange-200 text-[11px] font-bold text-brand-orange-dark">
+                <Cat className="w-3.5 h-3.5" /> Felines
+              </span>
+              <h3 className="font-display text-2xl font-extrabold text-slate-900 group-hover:text-brand-orange transition">Cats</h3>
+              <p className="text-xs text-slate-600 max-w-[210px]">Kitten &amp; adult kibble, hydration gravies, litter &amp; urinary diets.</p>
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-brand-orange pt-1">
+                Shop Cats <ArrowRight className="w-3.5 h-3.5" />
+              </span>
             </div>
-            <span className="relative z-10 mt-5 inline-flex w-fit items-center gap-1.5 px-4 py-2 rounded-full bg-brand-orange text-white text-xs font-bold group-hover:bg-brand-orange-dark">
-              Shop Now <ArrowRight className="w-3.5 h-3.5" />
-            </span>
-          </Link>
-
-          {/* Deal 3: Brand Orange */}
-          <Link href="/offers" className="group relative overflow-hidden rounded-[24px] bg-gradient-to-br from-[#FD7101] to-[#EA580C] p-6 text-white flex flex-col justify-between min-h-[205px] hover:shadow-xl transition">
-            <PawPrint className="w-24 h-24 text-white/[0.08] absolute -top-4 left-1/3 -rotate-12 pointer-events-none" />
-            <PawPrint className="w-20 h-20 text-white/[0.07] absolute -bottom-4 left-6 rotate-12 pointer-events-none" />
             <img
-              src="https://drvenkys.b-cdn.net/uploads/products/1782213189125_551860.webp"
-              alt="Cat & Dog Offers"
-              className="w-28 h-28 object-contain absolute right-3 bottom-3 opacity-90 group-hover:scale-105 transition-transform duration-300 pointer-events-none drop-shadow-md rounded-xl"
+              src="/images/pet-cat.jpg"
+              alt="Shop for Cats"
+              className="w-32 h-32 sm:w-36 sm:h-36 rounded-2xl object-cover shadow-md group-hover:scale-105 transition-transform duration-300 shrink-0"
             />
-            <div className="relative z-10 flex items-start justify-between gap-4">
-              <div>
-                <h3 className="font-display text-xl font-extrabold leading-tight">Limited-Time<br />Offers</h3>
-                <p className="text-xs text-orange-100 mt-1 max-w-[165px]">Code VENKY10 • Free Ship ₹999+</p>
-              </div>
-              <div className="w-14 h-14 rounded-full bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
-                <Tag className="w-5 h-5 text-[#FACC15]" />
-              </div>
-            </div>
-            <span className="relative z-10 mt-5 inline-flex w-fit items-center gap-1.5 px-4 py-2 rounded-full bg-[#FACC15] text-slate-900 text-xs font-extrabold group-hover:bg-yellow-300">
-              Explore Deals <ArrowRight className="w-3.5 h-3.5" />
-            </span>
           </Link>
         </div>
       </section>
 
-      {/* 3. OUR BESTSELLERS WITH INTERACTIVE FILTER PILLS */}
+      {/* 3. OUR BESTSELLERS (4 TO 8 PRODUCTS + VIEW ALL) */}
       <section className="max-w-7xl mx-auto px-4 py-10">
-        <div className="text-center max-w-2xl mx-auto mb-7">
-          <h2 className="font-display text-3xl sm:text-4xl font-extrabold text-slate-900">Our Bestsellers</h2>
-          <p className="text-sm text-slate-500 mt-1.5">
-            Hand-picked, batch-verified nutrition and everyday essentials loved by dogs, cats, and birds across India.
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-widest text-brand-green">Most Loved</p>
+            <h2 className="font-display text-3xl sm:text-4xl font-extrabold text-slate-900">Our Bestsellers</h2>
+            <p className="text-sm text-slate-500 mt-1">
+              Hand-picked, batch-verified nutrition and everyday essentials loved across India.
+            </p>
+          </div>
+          <Link
+            href="/shop"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-brand-orange hover:bg-brand-orange-dark text-white text-xs font-bold shadow-sm transition shrink-0 w-fit"
+          >
+            View All Products <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
         </div>
 
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-6">
@@ -447,7 +414,7 @@ export default function HomePage() {
                   onClick={() => setActiveFilter(t.slug)}
                   className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition active:scale-95 ${
                     activeFilter === t.slug
-                      ? 'bg-[#0B6B44] text-white shadow-sm'
+                      ? 'bg-brand-green text-white shadow-sm'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                   }`}
                 >
@@ -487,46 +454,178 @@ export default function HomePage() {
           </div>
         ) : (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            {filteredBestsellers.map((p) => <ProductCard key={p.id} product={p} />)}
+            {filteredBestsellers.slice(0, 8).map((p) => <ProductCard key={p.id} product={p} />)}
           </div>
         )}
       </section>
 
-      {/* 4. FOREST GREEN SPLIT FEATURE + INTERACTIVE QUICK-BUY CARD */}
+      {/* 4. OFFERS & PROMOTIONS (MOVED BELOW BESTSELLERS, LIGHT PALETTE + ORANGE HIGHLIGHTS) */}
+      <section className="max-w-7xl mx-auto px-4 py-8">
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-widest text-brand-orange">Offers &amp; Promotions</p>
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">Best Deals for Happy Pets</h2>
+          </div>
+          <Link href="/offers" className="text-xs font-bold text-brand-orange hover:underline">
+            All Offers →
+          </Link>
+        </div>
+
+        <div className="grid md:grid-cols-3 gap-5">
+          {/* Deal 1: Warm Cream & Orange */}
+          <Link href="/dog-food" className="group relative overflow-hidden rounded-[24px] bg-gradient-to-br from-amber-50 to-orange-100/80 border border-amber-200 p-6 text-slate-900 flex flex-col justify-between min-h-[205px] hover:shadow-xl transition">
+            <PawPrint className="w-24 h-24 text-brand-orange/[0.08] absolute -top-4 left-1/3 -rotate-12 pointer-events-none" />
+            <img
+              src="/images/pet-dog.jpg"
+              alt="Premium Dog Food"
+              className="w-28 h-28 object-cover absolute right-3 bottom-3 opacity-95 group-hover:scale-105 transition-transform duration-300 pointer-events-none shadow-md rounded-2xl"
+            />
+            <div className="relative z-10 flex items-start justify-between gap-4">
+              <div>
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-brand-orange text-white text-[10px] font-extrabold uppercase mb-2">
+                  Offer
+                </span>
+                <h3 className="font-display text-xl font-extrabold leading-tight">Premium Pet<br />Essentials</h3>
+                <p className="text-xs font-medium text-slate-600 mt-1 max-w-[160px]">Royal Canin, Farmina &amp; VetLife</p>
+              </div>
+              <div className="w-14 h-14 rounded-full bg-white border border-amber-200 flex flex-col items-center justify-center shadow-sm shrink-0">
+                <span className="text-base font-extrabold leading-none text-brand-orange">20%</span>
+                <span className="text-[9px] font-bold uppercase text-slate-600">Off</span>
+              </div>
+            </div>
+            <span className="relative z-10 mt-5 inline-flex w-fit items-center gap-1.5 px-4 py-2 rounded-full bg-brand-orange text-white text-xs font-bold group-hover:bg-brand-orange-dark">
+              Shop Now <ArrowRight className="w-3.5 h-3.5" />
+            </span>
+          </Link>
+
+          {/* Deal 2: Soft Mint */}
+          <Link href="/beds" className="group relative overflow-hidden rounded-[24px] bg-gradient-to-br from-emerald-50 to-teal-100/70 border border-emerald-200 p-6 text-slate-900 flex flex-col justify-between min-h-[205px] hover:shadow-xl transition">
+            <PawPrint className="w-24 h-24 text-brand-green/[0.08] absolute -top-4 left-1/3 -rotate-12 pointer-events-none" />
+            <img
+              src="/images/pet-bed.jpg"
+              alt="Orthopedic Pet Bed"
+              className="w-28 h-28 object-cover absolute right-3 bottom-3 opacity-95 group-hover:scale-105 transition-transform duration-300 pointer-events-none shadow-md rounded-2xl"
+            />
+            <div className="relative z-10 flex items-start justify-between gap-4">
+              <div>
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-brand-green text-white text-[10px] font-extrabold uppercase mb-2">
+                  Comfort
+                </span>
+                <h3 className="font-display text-xl font-extrabold leading-tight">Sleep Better,<br />Every Day</h3>
+                <p className="text-xs text-slate-600 mt-1 max-w-[165px]">Orthopedic beds &amp; soft comfort</p>
+              </div>
+              <div className="w-14 h-14 rounded-full bg-white border border-emerald-200 text-brand-green flex flex-col items-center justify-center shadow-sm shrink-0">
+                <span className="text-base font-extrabold leading-none">30%</span>
+                <span className="text-[9px] font-bold uppercase text-slate-600">Off</span>
+              </div>
+            </div>
+            <span className="relative z-10 mt-5 inline-flex w-fit items-center gap-1.5 px-4 py-2 rounded-full bg-brand-orange text-white text-xs font-bold group-hover:bg-brand-orange-dark">
+              Shop Now <ArrowRight className="w-3.5 h-3.5" />
+            </span>
+          </Link>
+
+          {/* Deal 3: Brand Orange Highlight */}
+          <Link href="/offers" className="group relative overflow-hidden rounded-[24px] bg-gradient-to-br from-[#FD7101] to-[#FB923C] p-6 text-white flex flex-col justify-between min-h-[205px] hover:shadow-xl transition">
+            <PawPrint className="w-24 h-24 text-white/[0.10] absolute -top-4 left-1/3 -rotate-12 pointer-events-none" />
+            <img
+              src="/images/pet-cat.jpg"
+              alt="Cat & Dog Offers"
+              className="w-28 h-28 object-cover absolute right-3 bottom-3 opacity-95 group-hover:scale-105 transition-transform duration-300 pointer-events-none shadow-md rounded-2xl"
+            />
+            <div className="relative z-10 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="font-display text-xl font-extrabold leading-tight">Limited-Time<br />Offers</h3>
+                <p className="text-xs text-orange-50 mt-1 max-w-[165px]">Code VENKY10 • Free Ship ₹999+</p>
+              </div>
+              <div className="w-14 h-14 rounded-full bg-white/25 border border-white/40 flex items-center justify-center shrink-0">
+                <Tag className="w-5 h-5 text-white" />
+              </div>
+            </div>
+            <span className="relative z-10 mt-5 inline-flex w-fit items-center gap-1.5 px-4 py-2 rounded-full bg-white text-brand-orange-dark text-xs font-extrabold group-hover:bg-orange-50">
+              Explore Deals <ArrowRight className="w-3.5 h-3.5" />
+            </span>
+          </Link>
+        </div>
+      </section>
+
+      {/* 5. SHOP BY HEALTH CONDITION (AFTER OFFERS, WITH VET GUIDANCE NOTE) */}
+      <section className="max-w-7xl mx-auto px-4 py-8">
+        <div className="rounded-[28px] bg-gradient-to-br from-sky-50/80 via-white to-emerald-50/70 border border-sky-200/70 p-6 sm:p-8 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-widest text-brand-blue">Therapeutic &amp; Clinical Nutrition</p>
+              <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">Shop by Health Condition</h2>
+            </div>
+            <Link href="/veterinary-diets" className="text-xs font-bold text-brand-blue hover:underline">
+              All Veterinary Diets →
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+            {[
+              { title: 'Mobility & Joints', sub: 'Omega-3 & Glucosamine', href: '/shop?search=mobility', bg: 'bg-emerald-50 border-emerald-200 text-brand-green-dark' },
+              { title: 'Satiety & Weight', sub: 'High-fiber calorie control', href: '/shop?search=satiety', bg: 'bg-orange-50 border-orange-200 text-brand-orange-dark' },
+              { title: 'Renal & Kidney', sub: 'Low phosphorus support', href: '/shop?search=renal', bg: 'bg-sky-50 border-sky-200 text-brand-blue' },
+              { title: 'Digestive & GI', sub: 'Prebiotics & gentle protein', href: '/shop?search=gastro', bg: 'bg-amber-50 border-amber-200 text-amber-800' },
+              { title: 'Skin & Coat', sub: 'Hypoallergenic & EPA/DHA', href: '/shop?search=hypoallergenic', bg: 'bg-rose-50 border-rose-200 text-rose-700' },
+              { title: 'Urinary Care', sub: 'Struvite & oxalate balance', href: '/shop?search=urinary', bg: 'bg-indigo-50 border-indigo-200 text-indigo-700' },
+            ].map((cond) => (
+              <Link
+                key={cond.title}
+                href={cond.href}
+                className="group bg-white rounded-2xl border border-slate-200 p-4 hover:border-brand-blue hover:shadow-md transition flex flex-col justify-between gap-2"
+              >
+                <div className={`w-9 h-9 rounded-xl border flex items-center justify-center ${cond.bg}`}>
+                  <HeartPulse className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="font-display font-bold text-sm text-slate-900 group-hover:text-brand-blue">{cond.title}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">{cond.sub}</div>
+                </div>
+              </Link>
+            ))}
+          </div>
+
+          <div className="rounded-2xl bg-white/90 border border-emerald-200 px-4 py-3 flex items-start gap-3 text-xs text-slate-700">
+            <Stethoscope className="w-4 h-4 text-brand-green shrink-0 mt-0.5" />
+            <p>
+              <strong>Veterinary Guidance Note:</strong> Therapeutic diets support specific organ and metabolic needs. Please consult your veterinarian or Dr. Venky&apos;s Animal Hospital team before starting or switching a prescription diet.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 6. LIGHT VET SPOTLIGHT SPLIT FEATURE + INTERACTIVE QUICK-BUY CARD */}
       {spotlightProduct && (
-        <section className="relative overflow-hidden bg-[#0B6B44] text-white py-14">
-          {/* Subtle decorative paw-print background pattern */}
-          <PawPrint className="w-36 h-36 text-white/[0.06] absolute -top-6 -left-6 -rotate-12 pointer-events-none" />
-          <PawPrint className="w-28 h-28 text-white/[0.05] absolute top-10 left-1/3 rotate-12 pointer-events-none" />
-          <PawPrint className="w-48 h-48 text-white/[0.05] absolute -bottom-10 left-16 rotate-45 pointer-events-none" />
-          <PawPrint className="w-40 h-40 text-white/[0.06] absolute -top-8 right-10 -rotate-12 pointer-events-none" />
-          <PawPrint className="w-32 h-32 text-white/[0.05] absolute bottom-4 right-1/4 -rotate-45 pointer-events-none" />
+        <section className="relative overflow-hidden bg-gradient-to-br from-emerald-100/85 via-teal-50/90 to-orange-100/75 border-y border-emerald-300/80 text-slate-900 py-14">
+          <PawPrint className="w-36 h-36 text-brand-green/[0.06] absolute -top-6 -left-6 -rotate-12 pointer-events-none" />
+          <PawPrint className="w-40 h-40 text-brand-orange/[0.06] absolute -bottom-8 right-10 -rotate-12 pointer-events-none" />
 
           <div className="relative z-10 max-w-7xl mx-auto px-4 grid lg:grid-cols-12 gap-8 items-center">
             <div className="lg:col-span-6 space-y-5">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-xs font-bold text-[#FACC15]">
-                <Award className="w-4 h-4" /> Vet Spotlight
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-emerald-200 text-xs font-bold text-brand-green-dark shadow-sm">
+                <Award className="w-4 h-4 text-brand-orange" /> Vet Spotlight
               </span>
-              <h2 className="font-display text-3xl sm:text-4xl font-extrabold leading-tight">
+              <h2 className="font-display text-3xl sm:text-4xl font-extrabold leading-tight text-slate-900">
                 Everything Your Pet Needs — All in One Place
               </h2>
-              <p className="text-emerald-100/90 text-sm leading-relaxed max-w-lg">
+              <p className="text-slate-600 text-sm leading-relaxed max-w-lg">
                 From breed-specific diets and prescription veterinary nutrition to gentle grooming and enrichment toys — every item is stored in climate-controlled shelves with strict FEFO batch tracking.
               </p>
               <div className="flex flex-wrap gap-3 pt-1">
-                <Link href="/shop" className="px-6 py-3 rounded-full bg-brand-orange hover:bg-brand-orange-dark text-white font-bold text-xs shadow-lg">
+                <Link href="/shop" className="px-6 py-3 rounded-full bg-brand-orange hover:bg-brand-orange-dark text-white font-bold text-xs shadow-md">
                   Browse Full Catalogue →
                 </Link>
-                <a href="https://drvenkysanimalhospital.com/" target="_blank" rel="noreferrer" className="px-6 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white font-semibold text-xs">
+                <a href="https://drvenkysanimalhospital.com/" target="_blank" rel="noreferrer" className="px-6 py-3 rounded-full bg-white hover:bg-emerald-50 border border-emerald-200 text-brand-green-dark font-semibold text-xs shadow-sm">
                   Visit Animal Hospital
                 </a>
               </div>
             </div>
 
             <div className="lg:col-span-6">
-              <div className="bg-white text-slate-900 rounded-[28px] p-6 shadow-2xl max-w-md mx-auto">
+              <div className="bg-white text-slate-900 rounded-[28px] p-6 shadow-xl border border-slate-200/80 max-w-md mx-auto">
                 <div className="flex items-center justify-between mb-3">
-                  <span className="px-3 py-1 rounded-full bg-[#FACC15] text-slate-900 text-[11px] font-extrabold">
+                  <span className="px-3 py-1 rounded-full bg-brand-orange-soft text-brand-orange-dark text-[11px] font-extrabold">
                     Vet Pick
                   </span>
                   <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-500">
@@ -545,7 +644,7 @@ export default function HomePage() {
                         key={v.id}
                         onClick={() => setSpotVariantIdx(idx)}
                         className={`px-3 py-1 rounded-full text-[11px] font-bold border ${
-                          idx === spotVariantIdx ? 'bg-[#0B6B44] text-white border-[#0B6B44]' : 'bg-slate-50 text-slate-700 border-slate-200'
+                          idx === spotVariantIdx ? 'bg-brand-green text-white border-brand-green' : 'bg-slate-50 text-slate-700 border-slate-200'
                         }`}
                       >
                         {v.size_label || v.variant_name}
@@ -556,7 +655,7 @@ export default function HomePage() {
 
                 <div className="flex items-start justify-between gap-3 mb-4">
                   <div>
-                    <Link href={`/product/${spotlightProduct.slug}`} className="font-display font-bold text-base text-slate-900 hover:text-[#0B6B44]">
+                    <Link href={`/product/${spotlightProduct.slug}`} className="font-display font-bold text-base text-slate-900 hover:text-brand-green">
                       {spotlightProduct.name}
                     </Link>
                     <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">{spotlightProduct.short_description}</p>
@@ -617,7 +716,6 @@ export default function HomePage() {
                 ['all', 'All Pets'],
                 ['dog', 'Dogs'],
                 ['cat', 'Cats'],
-                ['bird', 'Birds'],
               ] as const).map(([key, lbl]) => (
                 <button
                   key={key}
@@ -637,14 +735,14 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-4">
             {[
               {
                 slug: 'dog-food',
                 name: 'Dog Food',
                 sub: 'Breed & Puppy',
                 pet: 'dog',
-                img: 'https://drvenkys.b-cdn.net/uploads/products/1794985042107_354062.webp',
+                img: '/images/pet-dog.jpg',
                 ring: 'bg-sky-50 group-hover:ring-brand-blue/40',
               },
               {
@@ -652,23 +750,15 @@ export default function HomePage() {
                 name: 'Cat Food',
                 sub: 'Dry & Gravies',
                 pet: 'cat',
-                img: 'https://drvenkys.b-cdn.net/uploads/products/1782213189125_551860.webp',
+                img: '/images/pet-cat.jpg',
                 ring: 'bg-orange-50 group-hover:ring-brand-orange/40',
-              },
-              {
-                slug: 'bird-food',
-                name: 'Bird Food',
-                sub: 'Seeds & Pellets',
-                pet: 'bird',
-                img: '/images/bird-food.jpg',
-                ring: 'bg-emerald-50 group-hover:ring-brand-green/40',
               },
               {
                 slug: 'veterinary-diets',
                 name: 'Vet Diets',
                 sub: 'Clinical Care',
                 pet: 'all',
-                img: 'https://drvenkys.b-cdn.net/uploads/products/1794985042107_354062.webp',
+                img: '/images/vet-hospital.jpg',
                 ring: 'bg-teal-50 group-hover:ring-teal-500/40',
               },
               {
@@ -676,7 +766,7 @@ export default function HomePage() {
                 name: 'Treats',
                 sub: 'Real Meat Jerky',
                 pet: 'dog',
-                img: 'https://drvenkys.b-cdn.net/uploads/products/1782213595364_668287.webp',
+                img: '/images/pet-dog.jpg',
                 ring: 'bg-amber-50 group-hover:ring-amber-500/40',
               },
               {
@@ -684,15 +774,15 @@ export default function HomePage() {
                 name: 'Grooming',
                 sub: 'Wipes & Shampoos',
                 pet: 'all',
-                img: 'https://drvenkys.b-cdn.net/uploads/products/1784202797495_167275.webp',
+                img: '/images/pet-cat.jpg',
                 ring: 'bg-purple-50 group-hover:ring-purple-400/40',
               },
               {
                 slug: 'healthcare',
-                name: 'Healthcare',
+                name: 'Medicine',
                 sub: 'Sprays & Tonics',
                 pet: 'all',
-                img: 'https://drvenkys.b-cdn.net/uploads/products/1787119446384_176454.webp',
+                img: '/images/vet-hospital.jpg',
                 ring: 'bg-rose-50 group-hover:ring-rose-400/40',
               },
               {
@@ -711,10 +801,10 @@ export default function HomePage() {
                   <Link
                     key={cat.slug}
                     href={`/${cat.slug}`}
-                    className="group bg-white rounded-3xl p-4 border border-amber-900/10 hover:border-[#0B6B44] hover:shadow-lg transition-all duration-300 flex flex-col items-center text-center"
+                    className="group bg-white rounded-3xl p-4 border border-amber-900/10 hover:border-brand-green hover:shadow-lg transition-all duration-300 flex flex-col items-center text-center"
                   >
-                    <div className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full ${cat.ring} ring-2 ring-transparent p-2.5 flex items-center justify-center overflow-hidden transition-all duration-300 group-hover:scale-105`}>
-                      <img src={cat.img} alt={cat.name} className="w-full h-full object-contain" loading="lazy" />
+                    <div className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full ${cat.ring} ring-2 ring-transparent p-1 flex items-center justify-center overflow-hidden transition-all duration-300 group-hover:scale-105`}>
+                      <img src={cat.img} alt={cat.name} className="w-full h-full object-cover rounded-full" loading="lazy" />
                     </div>
                     <span className="font-display font-bold text-xs sm:text-sm text-slate-900 group-hover:text-[#0B6B44] mt-3">
                       {cat.name}
@@ -968,22 +1058,104 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* 9. WHATSAPP SUPPORT CTA */}
+      {/* 9. VETERINARY EXPERTISE & PRODUCT SELECTION BLOCK (ABOVE FOOTER) */}
+      <section className="max-w-7xl mx-auto px-4 py-8">
+        <div className="rounded-[32px] bg-gradient-to-br from-[#F8FAFC] via-white to-emerald-50/70 border border-emerald-200/80 p-6 sm:p-10 shadow-sm">
+          <div className="grid lg:grid-cols-12 gap-8 items-center">
+            <div className="lg:col-span-5 grid grid-cols-2 gap-3">
+              <div className="col-span-2 overflow-hidden rounded-2xl border border-slate-200 shadow-sm">
+                <img
+                  src="/images/vet-hospital.jpg"
+                  alt="Dr. Venky's Animal Hospital & Pet Store Interior"
+                  className="w-full h-52 sm:h-60 object-cover"
+                  loading="lazy"
+                />
+              </div>
+              <div className="overflow-hidden rounded-2xl border border-slate-200 shadow-sm">
+                <img
+                  src="/images/pet-dog.jpg"
+                  alt="Healthy Canine Care"
+                  className="w-full h-44 sm:h-48 object-cover object-top"
+                  loading="lazy"
+                />
+              </div>
+              <div className="overflow-hidden rounded-2xl border border-slate-200 shadow-sm">
+                <img
+                  src="/images/pet-cat.jpg"
+                  alt="Healthy Feline Care"
+                  className="w-full h-44 sm:h-48 object-cover object-top"
+                  loading="lazy"
+                />
+              </div>
+            </div>
+
+            <div className="lg:col-span-7 space-y-5">
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-bold text-brand-green-dark">
+                <Stethoscope className="w-4 h-4 text-brand-orange" /> Veterinary Expertise &amp; Clinical Standards
+              </div>
+
+              <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 leading-tight">
+                Guided by Dr. Venky&apos;s Animal Hospital — Trusted Clinical Nutrition
+              </h2>
+
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Led by qualified veterinary practitioners (<strong>BVSc &amp; AH, MVSc</strong>) at Dr. Venky&apos;s Animal Hospital in Sun City, Hyderabad, our store bridges clinical veterinary medicine and everyday pet care.
+              </p>
+
+              <div className="grid sm:grid-cols-2 gap-3 text-xs">
+                <div className="p-3.5 rounded-2xl bg-white border border-slate-200 space-y-1">
+                  <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-brand-green" /> How We Select Products
+                  </div>
+                  <p className="text-slate-600 leading-relaxed">
+                    Every diet, supplement, and grooming formula is vetted for AAFCO/FEDIAF standards, authentic manufacturer sourcing, and transparent ingredient labels.
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-white border border-slate-200 space-y-1">
+                  <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-brand-orange" /> Freshness &amp; FEFO Storage
+                  </div>
+                  <p className="text-slate-600 leading-relaxed">
+                    Stored in climate-controlled hospital-adjacent shelves with First-Expired-First-Out (FEFO) batch tracking so your pet always receives fresh stock.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <a
+                  href="https://drvenkysanimalhospital.com/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-brand-green hover:bg-brand-green-dark text-white text-xs font-bold shadow-md transition"
+                >
+                  <Building2 className="w-4 h-4" /> Visit Dr. Venky&apos;s Animal Hospital <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+                <Link
+                  href="/veterinary-diets"
+                  className="inline-flex items-center gap-1.5 px-5 py-3 rounded-full bg-orange-50 hover:bg-orange-100 border border-orange-200 text-brand-orange-dark text-xs font-bold transition"
+                >
+                  Browse Vet Diets →
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 10. WHATSAPP SUPPORT CTA (LIGHT PALETTE) */}
       <section className="max-w-7xl mx-auto px-4 pb-8">
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#0B6B44] to-emerald-800 text-white p-8 flex flex-col md:flex-row items-center justify-between gap-6">
-          <PawPrint className="w-32 h-32 text-white/[0.06] absolute -top-6 -left-4 -rotate-12 pointer-events-none" />
-          <PawPrint className="w-24 h-24 text-white/[0.05] absolute -bottom-6 left-1/3 rotate-12 pointer-events-none" />
-          <PawPrint className="w-28 h-28 text-white/[0.06] absolute -top-4 right-1/4 -rotate-45 pointer-events-none" />
-          <PawPrint className="w-36 h-36 text-white/[0.05] absolute -bottom-8 -right-6 rotate-12 pointer-events-none" />
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-emerald-100/90 via-teal-50/90 to-orange-100/85 border border-emerald-300/80 text-slate-900 p-8 flex flex-col md:flex-row items-center justify-between gap-6">
+          <PawPrint className="w-32 h-32 text-brand-green/[0.06] absolute -top-6 -left-4 -rotate-12 pointer-events-none" />
+          <PawPrint className="w-36 h-36 text-brand-orange/[0.06] absolute -bottom-8 -right-6 rotate-12 pointer-events-none" />
           <div className="relative z-10">
-            <h2 className="font-display text-2xl font-bold">Need help picking the right food or checking store stock?</h2>
-            <p className="text-emerald-100 text-sm mt-1">Message our Hyderabad pet store team directly on WhatsApp (9:00 AM – 9:00 PM IST).</p>
+            <h2 className="font-display text-2xl font-bold text-slate-900">Need help picking the right food or checking store stock?</h2>
+            <p className="text-slate-600 text-sm mt-1">Message our Hyderabad pet store team directly on WhatsApp (9:00 AM – 9:00 PM IST).</p>
           </div>
           <a
             href="https://wa.me/917386090707"
             target="_blank"
             rel="noreferrer"
-            className="relative z-10 inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-white text-[#0B6B44] font-bold text-sm shadow-lg hover:bg-emerald-50 transition shrink-0"
+            className="relative z-10 inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-brand-orange hover:bg-brand-orange-dark text-white font-bold text-sm shadow-md transition shrink-0"
           >
             <MessageCircle className="w-4 h-4" /> WhatsApp +91 73860 90707
           </a>

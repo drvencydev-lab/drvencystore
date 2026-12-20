@@ -33,6 +33,8 @@ interface StoreContextType {
   compareIds: string[];
   recentlyViewed: string[];
   session: AuthSession | null;
+  pincode: string;
+  setPincode: (pin: string) => void;
   addToCart: (item: Omit<CartItem, 'quantity'>, qty?: number) => void;
   updateCartQty: (variantId: string, qty: number) => void;
   removeFromCart: (variantId: string) => void;
@@ -53,6 +55,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [recentlyViewed, setRecentlyViewed] = useState<string[]>([]);
   const [session, setSessionState] = useState<AuthSession | null>(null);
+  const [pincode, setPincodeState] = useState<string>('500091');
 
   useEffect(() => {
     try {
@@ -61,13 +64,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const cmp = localStorage.getItem('dv_compare');
       const rv = localStorage.getItem('dv_recent');
       const auth = localStorage.getItem('dv_auth');
+      const pin = localStorage.getItem('dv_pincode');
       if (c) setCart(JSON.parse(c));
       if (w) setWishlist(JSON.parse(w));
       if (cmp) setCompareIds(JSON.parse(cmp));
       if (rv) setRecentlyViewed(JSON.parse(rv));
       if (auth) setSessionState(JSON.parse(auth));
+      if (pin) setPincodeState(pin);
     } catch {}
   }, []);
+
+  const setPincode = (pin: string) => {
+    const clean = pin.replace(/\D/g, '').slice(0, 6) || '500091';
+    setPincodeState(clean);
+    try {
+      localStorage.setItem('dv_pincode', clean);
+    } catch {}
+  };
 
   const persist = (key: string, val: any) => {
     try {
@@ -153,6 +166,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         compareIds,
         recentlyViewed,
         session,
+        pincode,
+        setPincode,
         addToCart,
         updateCartQty,
         removeFromCart,
