@@ -243,7 +243,9 @@ export class PosController {
 
         const vRes = await tx.query(
           `SELECT v.*, p.id AS p_id, p.name AS product_name, p.is_expiry_tracked,
-                  COALESCE(tr.rate_percent, 0) AS tax_rate, COALESCE(tr.is_inclusive, TRUE) AS tax_inclusive
+                  p.active_status AS p_active_status, p.pos_visible AS p_pos_visible,
+                  COALESCE(v.gst_rate, p.gst_rate, tr.rate_percent, 0) AS tax_rate,
+                  COALESCE(tr.is_inclusive, TRUE) AS tax_inclusive
            FROM product_variants v
            JOIN products p ON p.id = v.product_id
            LEFT JOIN tax_rules tr ON tr.id = p.tax_rule_id
@@ -252,6 +254,9 @@ export class PosController {
         );
         const v = vRes.rows[0];
         if (!v) throw new BadRequestException(`Variant ${item.variantId} not found`);
+        if (!v.p_active_status || !v.p_pos_visible || !v.pos_visible || !v.is_active) {
+          throw new BadRequestException(`${v.product_name} (${v.variant_name}) is not enabled for POS billing`);
+        }
 
         const discPct = Number(item.discountPercent || 0);
         if (discPct > Number(req.user.maxDiscountPercent || 0) && !req.user.roles.includes('super_admin') && !req.user.roles.includes('business_owner')) {
@@ -279,7 +284,7 @@ export class PosController {
           throw new BadRequestException(`Insufficient stock for ${v.product_name}`);
         }
 
-        const unitPrice = Number(v.sale_price ?? v.selling_price);
+        const unitPrice = Number(v.pos_price ?? v.sale_price ?? v.selling_price);
         const lineGross = unitPrice * qty;
         const lineDiscount = Number(((lineGross * discPct) / 100).toFixed(2));
         const netLine = lineGross - lineDiscount;

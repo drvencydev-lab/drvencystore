@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { StaffLoginForm } from '@/components/StaffLoginForm';
+import { AdminProductMasterPanel } from '@/components/AdminProductMasterPanel';
 import {
   BarChart,
   Bar,
@@ -468,91 +469,13 @@ export default function AdminDashboardPage() {
       {/* 2. PRODUCTS & CSV */}
       {tab === 'products' && (
         <div className="space-y-6">
-          <div className="bg-white rounded-3xl border border-slate-200 p-6 flex flex-wrap items-end justify-between gap-4">
-            <form onSubmit={createQuickProduct} className="flex flex-wrap items-end gap-3">
-              <div>
-                <label className="text-xs font-semibold block mb-1">Product Name</label>
-                <input required value={newProdName} onChange={(e) => setNewProdName(e.target.value)} placeholder="e.g. Drools Focus Puppy 3kg" className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
-              </div>
-              <div>
-                <label className="text-xs font-semibold block mb-1">SKU</label>
-                <input required value={newProdSku} onChange={(e) => setNewProdSku(e.target.value)} placeholder="DV-NEW-01" className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
-              </div>
-              <div>
-                <label className="text-xs font-semibold block mb-1">Price (₹)</label>
-                <input type="number" value={newProdPrice} onChange={(e) => setNewProdPrice(Number(e.target.value))} className="px-3 py-2 rounded-xl border border-slate-200 text-xs w-28" />
-              </div>
-              <button type="submit" className="px-5 py-2 rounded-xl bg-brand-green text-white text-xs font-bold">+ Add Product</button>
-            </form>
-            <a
-              href={`${API_BASE}/api/v1/catalog/export/csv`}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-blue-soft text-brand-blue text-xs font-bold"
-            >
-              <FileSpreadsheet className="w-4 h-4" /> Export CSV
-            </a>
-          </div>
-
-          {/* Storefront Categories Visibility Control */}
-          <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="font-display font-bold text-base text-slate-900">Storefront Categories (Enable / Disable)</h2>
-                <p className="text-xs text-slate-500">Disabled categories and their products are automatically hidden from the storefront.</p>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {categoriesList.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={async () => {
-                    await apiFetch(`/api/v1/catalog/categories/${cat.id}`, {
-                      method: 'PATCH',
-                      token,
-                      body: JSON.stringify({ isActive: !cat.is_active }),
-                    });
-                    setStatusMsg(`Category "${cat.name}" ${!cat.is_active ? 'enabled' : 'disabled'}.`);
-                    loadAll();
-                  }}
-                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold transition ${
-                    cat.is_active
-                      ? 'bg-emerald-50 border-emerald-200 text-brand-green-dark hover:bg-emerald-100'
-                      : 'bg-slate-100 border-slate-200 text-slate-500 line-through hover:bg-slate-200'
-                  }`}
-                >
-                  <span>{cat.name}</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white border border-slate-200">
-                    {cat.is_active ? 'Active' : 'Disabled'}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="bg-white rounded-3xl border border-slate-200 overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 border-b border-slate-200">
-                <tr>
-                  <th className="p-3">SKU</th>
-                  <th className="p-3">Product</th>
-                  <th className="p-3">Brand</th>
-                  <th className="p-3">Price</th>
-                  <th className="p-3">Stock</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {products.map((p) => (
-                  <tr key={p.id}>
-                    <td className="p-3 font-mono">{p.sku}</td>
-                    <td className="p-3 font-semibold text-slate-900">{p.name}</td>
-                    <td className="p-3">{p.brand_name}</td>
-                    <td className="p-3 font-bold">{formatINR(p.sale_price ?? p.selling_price)}</td>
-                    <td className="p-3">{p.variants?.[0]?.stock_on_hand ?? 0}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <AdminProductMasterPanel
+            token={token || ''}
+            products={products}
+            suppliers={suppliers}
+            onRefresh={loadAll}
+            onStatus={setStatusMsg}
+          />
         </div>
       )}
 

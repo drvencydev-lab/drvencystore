@@ -16,7 +16,7 @@ import {
 import { API_BASE, apiFetch, FAVICON_MARK_SRC, formatINR } from '@/lib/api';
 import { useStore } from '@/lib/store';
 
-type InvTab = 'stock' | 'batches' | 'low_stock' | 'movements' | 'grn';
+type InvTab = 'stock' | 'batches' | 'low_stock' | 'movements' | 'grn' | 'opening_stock';
 
 export default function InventoryPage() {
   const { session, setSession } = useStore();
@@ -39,13 +39,32 @@ export default function InventoryPage() {
   const [adjNotes, setAdjNotes] = useState('');
 
   // GRN state
+  const [grns, setGrns] = useState<any[]>([]);
+  const [openingEntries, setOpeningEntries] = useState<any[]>([]);
   const [grnSupplierId, setGrnSupplierId] = useState('');
   const [grnInvoice, setGrnInvoice] = useState('');
+  const [grnLocation, setGrnLocation] = useState('STORE-01');
+  const [grnShelfBin, setGrnShelfBin] = useState('');
   const [grnVariantId, setGrnVariantId] = useState('');
   const [grnBatch, setGrnBatch] = useState('');
+  const [grnMfgDate, setGrnMfgDate] = useState('');
   const [grnExpiry, setGrnExpiry] = useState('');
   const [grnQty, setGrnQty] = useState(20);
+  const [grnFreeQty, setGrnFreeQty] = useState(0);
+  const [grnRejectedQty, setGrnRejectedQty] = useState(0);
   const [grnCost, setGrnCost] = useState(500);
+  const [grnTaxAmt, setGrnTaxAmt] = useState(0);
+  const [grnBatchMrp, setGrnBatchMrp] = useState('');
+  const [grnStatus, setGrnStatus] = useState<'draft' | 'posted'>('posted');
+  // Opening stock state
+  const [openVariantId, setOpenVariantId] = useState('');
+  const [openLocation, setOpenLocation] = useState('STORE-01');
+  const [openBatch, setOpenBatch] = useState('');
+  const [openExpiry, setOpenExpiry] = useState('');
+  const [openQty, setOpenQty] = useState(10);
+  const [openReserved, setOpenReserved] = useState(0);
+  const [openCost, setOpenCost] = useState(0);
+  const [openAsOf, setOpenAsOf] = useState(new Date().toISOString().slice(0, 10));
   const [msg, setMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -62,20 +81,25 @@ export default function InventoryPage() {
         ? `/api/v1/inventory/batches?expiringDays=${expiryFilter}`
         : '/api/v1/inventory/batches';
 
-      const [sum, pr, bat, mov, sup] = await Promise.all([
+      const [sum, pr, bat, mov, sup, grnRes, openRes] = await Promise.all([
         apiFetch('/api/v1/inventory/summary', { token }),
         apiFetch('/api/v1/catalog/products?limit=200&includeAll=true', { token }),
         apiFetch(batchUrl, { token }),
         apiFetch('/api/v1/inventory/movements?limit=60', { token }),
         apiFetch('/api/v1/procurement/suppliers', { token }).catch(() => ({ suppliers: [] })),
+        apiFetch('/api/v1/procurement/grns', { token }).catch(() => ({ grns: [] })),
+        apiFetch('/api/v1/inventory/opening-stock', { token }).catch(() => ({ entries: [] })),
       ]);
       setSummary(sum);
       setProducts(pr.products || []);
       setBatches(bat.batches || []);
       setMovements(mov.movements || []);
       setSuppliers(sup.suppliers || []);
+      setGrns(grnRes.grns || []);
+      setOpeningEntries(openRes.entries || []);
       if (!grnSupplierId && sup.suppliers?.[0]?.id) setGrnSupplierId(sup.suppliers[0].id);
       if (!grnVariantId && pr.products?.[0]?.variants?.[0]?.id) setGrnVariantId(pr.products[0].variants[0].id);
+      if (!openVariantId && pr.products?.[0]?.variants?.[0]?.id) setOpenVariantId(pr.products[0].variants[0].id);
     } catch (e: any) {
       setErrorMsg(e.message);
     }
@@ -152,20 +176,54 @@ export default function InventoryPage() {
         body: JSON.stringify({
           supplierId: grnSupplierId,
           supplierInvoiceNo: grnInvoice,
+          status: grnStatus,
           items: [
             {
               variantId: grnVariantId,
+              locationCode: grnLocation,
+              shelfBin: grnShelfBin || undefined,
               batchNumber: grnBatch || `BATCH-${Date.now().toString().slice(-5)}`,
+              manufacturingDate: grnMfgDate || undefined,
               expiryDate: grnExpiry || undefined,
-              receivedQty: grnQty,
-              unitCost: grnCost,
+              billedQty: grnQty,
+              freeQtyAccepted: grnFreeQty,
+              rejectedQty: grnRejectedQty,
+              acceptedStockQty: Math.max(0, grnQty - grnRejectedQty + grnFreeQty),
+              invoiceUnitCost: grnCost,
+              taxAmount: grnTaxAmt,
+              batchMrp: grnBatchMrp ? Number(grnBatchMrp) : undefined,
             },
           ],
         }),
       });
-      setMsg(`GRN ${res.grn.grn_number} received & FEFO batch added!`);
+      setMsg(`GRN ${res.grn.grn_number} saved (${res.grn.status})!`);
       setGrnInvoice('');
       setGrnBatch('');
+      loadData();
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  const submitOpeningStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/v1/inventory/opening-stock', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({
+          variantId: openVariantId,
+          locationCode: openLocation,
+          batchNumber: openBatch,
+          expiryDate: openExpiry || undefined,
+          openingQty: openQty,
+          reservedQty: openReserved,
+          unitCost: openCost,
+          asOfDate: openAsOf,
+        }),
+      });
+      setMsg(`Opening stock cutover recorded for batch ${openBatch}.`);
+      setOpenBatch('');
       loadData();
     } catch (err: any) {
       setMsg(err.message);
@@ -244,7 +302,8 @@ export default function InventoryPage() {
           ['stock', 'Live Stock & Adjustments', Boxes],
           ['batches', 'FEFO Batches & Expiry', AlertTriangle],
           ['low_stock', `Low-Stock Reorder (${summary?.lowStock?.length || 0})`, ArrowDownUp],
-          ['grn', 'Receive Stock (GRN)', PackagePlus],
+          ['grn', 'Stock Receipts (GRN)', PackagePlus],
+          ['opening_stock', 'Opening Stock Cutover', Truck],
           ['movements', 'Stock Movement Ledger', ClipboardList],
         ].map(([id, label, Icon]: any) => (
           <button
@@ -405,48 +464,225 @@ export default function InventoryPage() {
 
       {/* TAB 4: RECEIVE GRN */}
       {tab === 'grn' && (
-        <form onSubmit={submitGrn} className="bg-white rounded-3xl border border-slate-200 p-6 max-w-2xl space-y-4">
-          <div className="flex items-center gap-2 font-display font-bold text-base text-slate-900">
-            <Truck className="w-5 h-5 text-brand-green" /> Receive Goods Received Note (GRN)
+        <div className="space-y-6">
+          <form onSubmit={submitGrn} className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-2 font-display font-bold text-base text-slate-900">
+                <Truck className="w-5 h-5 text-brand-green" /> Goods Receipt &amp; Batch Entry (GRN)
+              </div>
+              <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full">
+                Accepted Stock Qty: {Math.max(0, grnQty - grnRejectedQty + grnFreeQty)} units
+              </span>
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div>
+                <label className="font-semibold block mb-1">Supplier *</label>
+                <select value={grnSupplierId} onChange={(e) => setGrnSupplierId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  {suppliers.map((s) => <option key={s.id} value={s.id}>{s.supplier_code ? `${s.supplier_code} — ` : ''}{s.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Supplier Invoice No. *</label>
+                <input required value={grnInvoice} onChange={(e) => setGrnInvoice(e.target.value)} placeholder="INV-2026-001" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Location ID</label>
+                <input value={grnLocation} onChange={(e) => setGrnLocation(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Shelf / Bin</label>
+                <input value={grnShelfBin} onChange={(e) => setGrnShelfBin(e.target.value)} placeholder="A-03" className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="font-semibold block mb-1">SKU / Product Variant *</label>
+                <select value={grnVariantId} onChange={(e) => setGrnVariantId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  {allVariants.map((v) => <option key={v.id} value={v.id}>{v.sku} — {v.productName} ({v.variant_name})</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Batch / Lot *</label>
+                <input required value={grnBatch} onChange={(e) => setGrnBatch(e.target.value)} placeholder="BATCH-2026-A" className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Receipt Status</label>
+                <select value={grnStatus} onChange={(e) => setGrnStatus(e.target.value as any)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  <option value="posted">Posted (Update Stock Immediately)</option>
+                  <option value="draft">Draft (Hold for Inspection)</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Manufacture Date</label>
+                <input type="date" value={grnMfgDate} onChange={(e) => setGrnMfgDate(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Expiry Date</label>
+                <input type="date" value={grnExpiry} onChange={(e) => setGrnExpiry(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Billed Qty *</label>
+                <input required type="number" min={1} value={grnQty} onChange={(e) => setGrnQty(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Free Qty / Rejected Qty</label>
+                <div className="flex gap-2">
+                  <input type="number" min={0} value={grnFreeQty} onChange={(e) => setGrnFreeQty(Number(e.target.value))} className="w-1/2 px-3 py-2 rounded-xl border border-slate-200" title="Free Qty Accepted" />
+                  <input type="number" min={0} value={grnRejectedQty} onChange={(e) => setGrnRejectedQty(Number(e.target.value))} className="w-1/2 px-3 py-2 rounded-xl border border-slate-200" title="Rejected Qty" />
+                </div>
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Invoice Unit Cost (₹) *</label>
+                <input required type="number" min={0} step="any" value={grnCost} onChange={(e) => setGrnCost(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Line Tax Amount (₹)</label>
+                <input type="number" min={0} step="any" value={grnTaxAmt} onChange={(e) => setGrnTaxAmt(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Batch MRP (₹)</label>
+                <input type="number" min={0} step="any" value={grnBatchMrp} onChange={(e) => setGrnBatchMrp(e.target.value)} placeholder="Pack label MRP" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+            </div>
+            <button type="submit" className="px-6 py-3 rounded-full bg-brand-green text-white font-bold text-xs">
+              {grnStatus === 'draft' ? 'Save GRN as Draft' : 'Post GRN & Update FEFO Stock'}
+            </button>
+          </form>
+
+          <div className="bg-white rounded-3xl border border-slate-200 overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-b border-slate-200">
+                <tr>
+                  <th className="p-3">GRN #</th>
+                  <th className="p-3">Supplier / Invoice</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3">Total</th>
+                  <th className="p-3">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {grns.map((g) => (
+                  <tr key={g.id}>
+                    <td className="p-3 font-mono font-bold">{g.grn_number}</td>
+                    <td className="p-3">{g.supplier_name} • <span className="font-mono">{g.supplier_invoice_no || '—'}</span></td>
+                    <td className="p-3 uppercase font-bold">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] ${g.status === 'posted' ? 'bg-emerald-50 text-emerald-700' : g.status === 'draft' ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-700'}`}>
+                        {g.status}
+                      </span>
+                    </td>
+                    <td className="p-3 font-bold">{formatINR(g.total_amount)}</td>
+                    <td className="p-3 flex gap-2">
+                      {g.status === 'draft' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(`/api/v1/procurement/grns/${g.id}/post`, { method: 'POST', token });
+                            setMsg(`GRN ${g.grn_number} posted to stock!`);
+                            loadData();
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-brand-green text-white font-bold"
+                        >
+                          Post
+                        </button>
+                      )}
+                      {g.status !== 'cancelled' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await apiFetch(`/api/v1/procurement/grns/${g.id}/cancel`, { method: 'POST', token, body: JSON.stringify({ reason: 'Cancelled from Inventory UI' }) });
+                              setMsg(`GRN ${g.grn_number} cancelled with reversal ledger.`);
+                              loadData();
+                            } catch (e: any) {
+                              setMsg(e.message);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold"
+                        >
+                          Cancel / Reverse
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-          <div className="grid sm:grid-cols-2 gap-3 text-xs">
-            <div>
-              <label className="font-semibold block mb-1">Supplier</label>
-              <select value={grnSupplierId} onChange={(e) => setGrnSupplierId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
+        </div>
+      )}
+
+      {/* TAB 5: ONE-TIME OPENING STOCK CUTOVER */}
+      {tab === 'opening_stock' && (
+        <div className="space-y-6">
+          <form onSubmit={submitOpeningStock} className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4 text-xs">
+            <div className="font-display font-bold text-base text-slate-900">One-Time Opening Stock Cutover</div>
+            <p className="text-slate-500">Load reconciled starting inventory once per SKU + Location + Batch. Expired batches are blocked automatically.</p>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="sm:col-span-2">
+                <label className="font-semibold block mb-1">SKU / Variant *</label>
+                <select value={openVariantId} onChange={(e) => setOpenVariantId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  {allVariants.map((v) => <option key={v.id} value={v.id}>{v.sku} — {v.productName}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Location ID *</label>
+                <input required value={openLocation} onChange={(e) => setOpenLocation(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Batch / Lot *</label>
+                <input required value={openBatch} onChange={(e) => setOpenBatch(e.target.value)} placeholder="OPEN-BATCH-01" className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Expiry Date</label>
+                <input type="date" value={openExpiry} onChange={(e) => setOpenExpiry(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Opening Qty *</label>
+                <input required type="number" min={1} value={openQty} onChange={(e) => setOpenQty(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Reserved Qty</label>
+                <input type="number" min={0} value={openReserved} onChange={(e) => setOpenReserved(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Unit Cost (₹) / As Of Date</label>
+                <div className="flex gap-2">
+                  <input type="number" min={0} step="any" value={openCost} onChange={(e) => setOpenCost(Number(e.target.value))} className="w-1/2 px-3 py-2 rounded-xl border border-slate-200" />
+                  <input type="date" value={openAsOf} onChange={(e) => setOpenAsOf(e.target.value)} className="w-1/2 px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="font-semibold block mb-1">Supplier Invoice #</label>
-              <input value={grnInvoice} onChange={(e) => setGrnInvoice(e.target.value)} placeholder="INV-2026-001" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="font-semibold block mb-1">Product Variant</label>
-              <select value={grnVariantId} onChange={(e) => setGrnVariantId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                {allVariants.map((v) => <option key={v.id} value={v.id}>{v.sku} — {v.productName} ({v.variant_name})</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="font-semibold block mb-1">Batch Number</label>
-              <input value={grnBatch} onChange={(e) => setGrnBatch(e.target.value)} placeholder="BATCH-2026-A" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-            </div>
-            <div>
-              <label className="font-semibold block mb-1">Expiry Date</label>
-              <input type="date" value={grnExpiry} onChange={(e) => setGrnExpiry(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-            </div>
-            <div>
-              <label className="font-semibold block mb-1">Received Qty</label>
-              <input required type="number" min={1} value={grnQty} onChange={(e) => setGrnQty(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-            </div>
-            <div>
-              <label className="font-semibold block mb-1">Unit Purchase Cost (₹)</label>
-              <input required type="number" min={1} value={grnCost} onChange={(e) => setGrnCost(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-            </div>
+            <button type="submit" className="px-6 py-2.5 rounded-full bg-slate-900 text-white font-bold">
+              Record One-Time Opening Stock
+            </button>
+          </form>
+
+          <div className="bg-white rounded-3xl border border-slate-200 overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-b border-slate-200">
+                <tr>
+                  <th className="p-3">SKU</th>
+                  <th className="p-3">Location / Batch</th>
+                  <th className="p-3">Expiry</th>
+                  <th className="p-3">Opening / Reserved</th>
+                  <th className="p-3">As Of Date</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {openingEntries.map((e) => (
+                  <tr key={e.id}>
+                    <td className="p-3 font-mono font-bold">{e.sku}</td>
+                    <td className="p-3">{e.location_code} / <span className="font-mono">{e.batch_number}</span></td>
+                    <td className="p-3">{e.expiry_date || 'N/A'}</td>
+                    <td className="p-3 font-bold">{e.opening_qty} (res: {e.reserved_qty})</td>
+                    <td className="p-3">{e.as_of_date}</td>
+                  </tr>
+                ))}
+                {openingEntries.length === 0 && (
+                  <tr><td colSpan={5} className="p-6 text-center text-slate-400">No opening stock cutover records yet.</td></tr>
+                )}
+              </tbody>
+            </table>
           </div>
-          <button type="submit" className="px-6 py-3 rounded-full bg-brand-green text-white font-bold text-xs">
-            Post GRN &amp; Update FEFO Stock
-          </button>
-        </form>
+        </div>
       )}
 
       {/* TAB 5: MOVEMENTS LEDGER */}
@@ -494,6 +730,8 @@ export default function InventoryPage() {
               <option value="expiry_writeoff">Expired Goods Write-Off (-)</option>
               <option value="transfer_in">Store Transfer In (+)</option>
               <option value="transfer_out">Store Transfer Out (-)</option>
+              <option value="quarantine">Quarantine Hold (-)</option>
+              <option value="reversal">Ledger Reversal (-)</option>
             </select>
             <input required type="number" min={1} value={adjDelta} onChange={(e) => setAdjDelta(Number(e.target.value))} placeholder="Quantity" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
             <input value={adjBatch} onChange={(e) => setAdjBatch(e.target.value)} placeholder="Batch # (optional for additions)" className="w-full px-3 py-2 rounded-xl border border-slate-200" />

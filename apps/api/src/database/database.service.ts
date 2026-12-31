@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as bcrypt from 'bcryptjs';
 import { SEED_BRANDS, SEED_PRODUCTS } from './seed-catalog';
+import { seedTaxonomyAndBackfill } from './seed-taxonomy';
 
 export interface DbClient {
   query: <T = any>(sql: string, params?: any[]) => Promise<{ rows: T[]; rowCount: number }>;
@@ -36,6 +37,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy, DbClient 
 
     await this.runMigrations();
     await this.seedInitialData();
+    await this.ensureTaxonomyAndMasterSeed();
   }
 
   async onModuleDestroy() {
@@ -141,6 +143,26 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy, DbClient 
       await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1793798449892_666315.webp"]'::jsonb WHERE sku = 'DV-1013'`);
       await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1775737128054_389997.webp","https://drvenkys.b-cdn.net/uploads/products/1775737128441_321331.webp"]'::jsonb WHERE sku = 'DV-1014'`);
       await this.query(`UPDATE products SET images = '["https://drvenkys.b-cdn.net/uploads/products/1771479683253_772298.webp"]'::jsonb WHERE sku = 'DV-1015'`);
+
+      // Ensure 003 catalogue master & ERP migration is applied on existing databases
+      const has003 = await this.query<{ exists: boolean }>(
+        `SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'menu_collections') AS exists`,
+      );
+      if (!has003.rows[0]?.exists) {
+        const candidates003 = [
+          path.resolve(__dirname, 'migrations/003_catalogue_master_and_erp.sql'),
+          path.resolve(process.cwd(), 'dist/database/migrations/003_catalogue_master_and_erp.sql'),
+          path.resolve(process.cwd(), 'src/database/migrations/003_catalogue_master_and_erp.sql'),
+          path.resolve(process.cwd(), '../../supabase/migrations/003_catalogue_master_and_erp.sql'),
+          path.resolve(process.cwd(), 'supabase/migrations/003_catalogue_master_and_erp.sql'),
+        ];
+        const mig003 = candidates003.find((p) => fs.existsSync(p));
+        if (mig003) {
+          this.logger.log('Applying migration 003_catalogue_master_and_erp.sql...');
+          await this.execSqlFile(mig003);
+        }
+      }
+
       this.logger.log('Database schema already initialized.');
       return;
     }
@@ -447,5 +469,14 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy, DbClient 
     }
 
     this.logger.log('Initial seed completed.');
+  }
+
+  private async ensureTaxonomyAndMasterSeed() {
+    try {
+      await seedTaxonomyAndBackfill(this);
+      this.logger.log('Taxonomy hierarchy, menu collections & product master verified.');
+    } catch (err: any) {
+      this.logger.error(`Taxonomy seed error: ${err?.message || err}`);
+    }
   }
 }

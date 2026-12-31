@@ -44,7 +44,7 @@ export function ProductCard({ product }: { product: any }) {
 
   return (
     <div className="group bg-white rounded-2xl border border-slate-200/80 hover:border-brand-green/40 hover:shadow-xl hover:shadow-slate-200/60 transition-all duration-300 flex flex-col overflow-hidden">
-      <Link href={`/product/${product.slug}`} className="relative block aspect-square bg-slate-50 p-4 overflow-hidden">
+      <Link href={`/product/${product.slug}`} className="relative block aspect-square bg-slate-50 pt-9 px-4 pb-3 overflow-hidden">
         <img
           src={currentImage}
           alt={product.name}

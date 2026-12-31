@@ -130,7 +130,10 @@ export class OrdersController {
         }
 
         const vRes = await tx.query(
-          `SELECT v.*, p.id AS p_id, p.name AS product_name, COALESCE(tr.rate_percent, 0) AS tax_rate, COALESCE(tr.is_inclusive, TRUE) AS tax_inclusive
+          `SELECT v.*, p.id AS p_id, p.name AS product_name, p.is_expiry_tracked,
+                  p.active_status AS p_active_status, p.website_visible AS p_website_visible,
+                  COALESCE(v.gst_rate, p.gst_rate, tr.rate_percent, 0) AS tax_rate,
+                  COALESCE(tr.is_inclusive, TRUE) AS tax_inclusive
            FROM product_variants v
            JOIN products p ON p.id = v.product_id
            LEFT JOIN tax_rules tr ON tr.id = p.tax_rule_id
@@ -138,7 +141,20 @@ export class OrdersController {
           [item.variantId],
         );
         const v = vRes.rows[0];
-        const unitPrice = Number(v.sale_price ?? v.selling_price);
+        if (!v || !v.p_active_status || !v.p_website_visible || !v.is_active) {
+          throw new BadRequestException(`${v?.product_name || 'Item'} is not available for online ordering`);
+        }
+        if (v.is_expiry_tracked) {
+          const validBatch = await tx.query<{ qty: string }>(
+            `SELECT COALESCE(SUM(available_qty),0)::text AS qty FROM inventory_batches
+             WHERE variant_id = $1 AND status = 'active' AND (expiry_date IS NULL OR expiry_date >= CURRENT_DATE)`,
+            [v.id],
+          );
+          if (Number(validBatch.rows[0]?.qty || 0) < qty) {
+            throw new BadRequestException(`Insufficient non-expired stock for ${v.product_name}`);
+          }
+        }
+        const unitPrice = Number(v.website_price ?? v.sale_price ?? v.selling_price);
         const lineTotal = unitPrice * qty;
         const rate = taxEnabled ? Number(v.tax_rate || 0) : 0;
         const lineTax = rate > 0 && v.tax_inclusive ? Number((lineTotal - lineTotal / (1 + rate / 100)).toFixed(2)) : 0;

@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  NotFoundException,
   Post,
   Query,
   Req,
@@ -24,13 +25,20 @@ export class InventoryController {
   ) {}
 
   @Roles('super_admin', 'business_owner', 'store_manager', 'inventory_manager', 'purchase_manager', 'accountant')
+  @Get('locations')
+  async listLocations() {
+    const { rows } = await this.db.query(`SELECT * FROM locations WHERE is_active = TRUE ORDER BY is_default DESC, code ASC`);
+    return { locations: rows };
+  }
+
+  @Roles('super_admin', 'business_owner', 'store_manager', 'inventory_manager', 'purchase_manager', 'accountant')
   @Get('summary')
   async summary() {
     const [valuation, lowStock, expiring30, expiring60, expiring90, expired] = await Promise.all([
       this.db.query(`
         SELECT COALESCE(SUM(stock_on_hand),0)::int AS total_units,
                COALESCE(SUM(stock_on_hand * purchase_price),0)::numeric(14,2) AS cost_valuation,
-               COALESCE(SUM(stock_on_hand * COALESCE(sale_price, selling_price)),0)::numeric(14,2) AS retail_valuation
+               COALESCE(SUM(stock_on_hand * COALESCE(website_price, sale_price, selling_price)),0)::numeric(14,2) AS retail_valuation
         FROM product_variants WHERE is_active = TRUE
       `),
       this.db.query(`
@@ -58,12 +66,16 @@ export class InventoryController {
 
   @Roles('super_admin', 'business_owner', 'store_manager', 'inventory_manager', 'purchase_manager')
   @Get('batches')
-  async listBatches(@Query('expiringDays') expiringDays?: string) {
+  async listBatches(@Query('expiringDays') expiringDays?: string, @Query('locationCode') locationCode?: string) {
     const params: any[] = [];
-    let where = `WHERE b.available_qty > 0`;
+    const conds: string[] = [`b.available_qty > 0`];
     if (expiringDays) {
       params.push(Number(expiringDays));
-      where += ` AND b.expiry_date IS NOT NULL AND b.expiry_date <= CURRENT_DATE + ($1 || ' days')::INTERVAL`;
+      conds.push(`b.expiry_date IS NOT NULL AND b.expiry_date <= CURRENT_DATE + ($${params.length} || ' days')::INTERVAL`);
+    }
+    if (locationCode) {
+      params.push(locationCode);
+      conds.push(`b.location_code = $${params.length}`);
     }
     const { rows } = await this.db.query(
       `SELECT b.*, v.sku, v.variant_name, p.name AS product_name,
@@ -71,7 +83,7 @@ export class InventoryController {
        FROM inventory_batches b
        JOIN product_variants v ON v.id = b.variant_id
        JOIN products p ON p.id = v.product_id
-       ${where}
+       WHERE ${conds.join(' AND ')}
        ORDER BY b.expiry_date ASC NULLS LAST`,
       params,
     );
@@ -94,15 +106,144 @@ export class InventoryController {
     return { movements: rows };
   }
 
+  // One-Time Opening Stock Cutover (Sheet 11: Opening stock)
+  @Roles('super_admin', 'business_owner', 'store_manager', 'inventory_manager')
+  @Get('opening-stock')
+  async listOpeningStock() {
+    const { rows } = await this.db.query(
+      `SELECT o.*, p.name AS product_name, v.variant_name
+       FROM opening_stock_entries o
+       JOIN product_variants v ON v.id = o.variant_id
+       JOIN products p ON p.id = v.product_id
+       ORDER BY o.created_at DESC LIMIT 200`,
+    );
+    return { entries: rows };
+  }
+
+  @Roles('super_admin', 'business_owner', 'store_manager', 'inventory_manager')
+  @Post('opening-stock')
+  async recordOpeningStock(
+    @Req() req: any,
+    @Body()
+    body: {
+      variantId?: string;
+      sku?: string;
+      locationCode?: string;
+      batchNumber: string;
+      expiryDate?: string;
+      openingQty: number;
+      reservedQty?: number;
+      unitCost?: number;
+      asOfDate?: string;
+    },
+  ) {
+    if ((!body?.variantId && !body?.sku) || !body?.batchNumber) {
+      throw new BadRequestException('sku (or variantId) and batchNumber are required');
+    }
+    const openingQty = Number(body.openingQty);
+    const reservedQty = Number(body.reservedQty || 0);
+    if (openingQty <= 0) throw new BadRequestException('openingQty must be > 0');
+    if (reservedQty < 0 || reservedQty > openingQty) {
+      throw new BadRequestException('reservedQty must be between 0 and openingQty');
+    }
+
+    // Do not import expired items as available stock (Entry field guide Row 97)
+    if (body.expiryDate) {
+      const today = new Date().toISOString().slice(0, 10);
+      if (body.expiryDate < today) {
+        throw new BadRequestException(`Cannot import expired batch (${body.expiryDate}) as available opening stock`);
+      }
+    }
+
+    const locationCode = (body.locationCode || 'STORE-01').trim().toUpperCase();
+    const batchNumber = body.batchNumber.trim();
+    const unitCost = Number(body.unitCost || 0);
+    const asOfDate = body.asOfDate || new Date().toISOString().slice(0, 10);
+
+    return this.db.transaction(async (tx) => {
+      const vRes = body.variantId
+        ? await tx.query<{ id: string; sku: string; stock_on_hand: number }>(
+            `SELECT id, sku, stock_on_hand FROM product_variants WHERE id = $1 FOR UPDATE`,
+            [body.variantId],
+          )
+        : await tx.query<{ id: string; sku: string; stock_on_hand: number }>(
+            `SELECT id, sku, stock_on_hand FROM product_variants WHERE sku = $1 FOR UPDATE`,
+            [body.sku!.trim()],
+          );
+      const variant = vRes.rows[0];
+      if (!variant) throw new NotFoundException(`SKU/variant not found`);
+
+      // Prevent repeat opening stock posting for same (sku, location, batch)
+      const dup = await tx.query(
+        `SELECT id FROM opening_stock_entries WHERE sku = $1 AND location_code = $2 AND batch_number = $3`,
+        [variant.sku, locationCode, batchNumber],
+      );
+      if (dup.rows[0]) {
+        throw new BadRequestException(`Opening stock already recorded for ${variant.sku} / ${locationCode} / ${batchNumber}`);
+      }
+
+      const entryRes = await tx.query(
+        `INSERT INTO opening_stock_entries (variant_id, sku, location_code, batch_number, expiry_date, opening_qty, reserved_qty, unit_cost, as_of_date, actor_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+        [variant.id, variant.sku, locationCode, batchNumber, body.expiryDate || null, openingQty, reservedQty, unitCost, asOfDate, req.user.sub],
+      );
+
+      await tx.query(
+        `INSERT INTO inventory_batches (variant_id, batch_number, location_code, expiry_date, purchase_price, landed_unit_cost, initial_qty, available_qty)
+         VALUES ($1,$2,$3,$4,$5,$5,$6,$6)
+         ON CONFLICT (variant_id, batch_number) DO UPDATE SET
+           available_qty = inventory_batches.available_qty + EXCLUDED.available_qty,
+           status = 'active'`,
+        [variant.id, batchNumber, locationCode, body.expiryDate || null, unitCost, openingQty],
+      );
+
+      const newBalance = variant.stock_on_hand + openingQty;
+      await tx.query(
+        `UPDATE product_variants SET stock_on_hand = $2, stock_reserved = stock_reserved + $3 WHERE id = $1`,
+        [variant.id, newBalance, reservedQty],
+      );
+
+      await tx.query(
+        `INSERT INTO stock_movements (variant_id, location_code, movement_type, quantity_delta, balance_after, unit_cost, reference_type, reference_id, notes, actor_id)
+         VALUES ($1,$2,'opening_stock',$3,$4,$5,'opening_stock',$6,$7,$8)`,
+        [variant.id, locationCode, openingQty, newBalance, unitCost, batchNumber, `Opening stock cutover as of ${asOfDate}`, req.user.sub],
+      );
+
+      this.realtime.emit('stock_update', { variantId: variant.id, delta: openingQty, balanceAfter: newBalance });
+      return { entry: entryRes.rows[0], balanceAfter: newBalance };
+    });
+  }
+
   @Roles('super_admin', 'business_owner', 'store_manager', 'inventory_manager')
   @Post('adjust')
   async adjustStock(
     @Req() req: any,
-    @Body() body: { variantId: string; delta: number; movementType: string; batchNumber?: string; expiryDate?: string; notes?: string },
+    @Body()
+    body: {
+      variantId: string;
+      delta: number;
+      movementType: string;
+      locationCode?: string;
+      shelfBin?: string;
+      batchNumber?: string;
+      expiryDate?: string;
+      notes?: string;
+    },
   ) {
     if (!body?.variantId || !body?.delta) throw new BadRequestException('variantId and non-zero delta required');
-    const allowed = ['adjustment_in', 'adjustment_out', 'damage_writeoff', 'expiry_writeoff', 'transfer_in', 'transfer_out'];
+    const allowed = [
+      'adjustment_in',
+      'adjustment_out',
+      'damage_writeoff',
+      'expiry_writeoff',
+      'transfer_in',
+      'transfer_out',
+      'quarantine',
+      'reversal',
+    ];
     if (!allowed.includes(body.movementType)) throw new BadRequestException('Invalid movementType');
+
+    const loc = (body.locationCode || 'STORE-01').trim().toUpperCase();
 
     return this.db.transaction(async (tx) => {
       const vRes = await tx.query<{ stock_on_hand: number }>(
@@ -117,17 +258,24 @@ export class InventoryController {
 
       if (body.delta > 0 && body.batchNumber) {
         await tx.query(
-          `INSERT INTO inventory_batches (variant_id, batch_number, expiry_date, initial_qty, available_qty)
-           VALUES ($1,$2,$3,$4,$4)
+          `INSERT INTO inventory_batches (variant_id, batch_number, location_code, shelf_bin, expiry_date, initial_qty, available_qty)
+           VALUES ($1,$2,$3,$4,$5,$6,$6)
            ON CONFLICT (variant_id, batch_number) DO UPDATE SET available_qty = inventory_batches.available_qty + EXCLUDED.available_qty, status = 'active'`,
-          [body.variantId, body.batchNumber, body.expiryDate || null, Number(body.delta)],
+          [body.variantId, body.batchNumber, loc, body.shelfBin || null, body.expiryDate || null, Number(body.delta)],
+        );
+      } else if (body.delta < 0 && body.batchNumber) {
+        await tx.query(
+          `UPDATE inventory_batches SET available_qty = GREATEST(0, available_qty + $3),
+             status = CASE WHEN $4 = 'quarantine' THEN 'damaged' WHEN available_qty + $3 <= 0 THEN 'exhausted' ELSE status END
+           WHERE variant_id = $1 AND batch_number = $2`,
+          [body.variantId, body.batchNumber, Number(body.delta), body.movementType],
         );
       }
 
       const mRes = await tx.query(
-        `INSERT INTO stock_movements (variant_id, movement_type, quantity_delta, balance_after, reference_type, notes, actor_id)
-         VALUES ($1,$2,$3,$4,'manual_adjustment',$5,$6) RETURNING *`,
-        [body.variantId, body.movementType, Number(body.delta), newBalance, body.notes || '', req.user.sub],
+        `INSERT INTO stock_movements (variant_id, location_code, shelf_bin, movement_type, quantity_delta, balance_after, reference_type, notes, actor_id)
+         VALUES ($1,$2,$3,$4,$5,$6,'manual_adjustment',$7,$8) RETURNING *`,
+        [body.variantId, loc, body.shelfBin || null, body.movementType, Number(body.delta), newBalance, body.notes || '', req.user.sub],
       );
 
       await tx.query(

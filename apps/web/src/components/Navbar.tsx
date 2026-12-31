@@ -51,10 +51,17 @@ const NAV_LINKS: NavItem[] = [
     href: '/dogs',
     icon: Dog,
     dropdown: [
-      { label: 'Dog Dry & Wet Food', href: '/dog-food', sub: 'Breed, Puppy & Adult' },
-      { label: 'Dog Treats & Chews', href: '/treats', sub: 'Training & Dental' },
-      { label: 'Dog Vet Diets', href: '/veterinary-diets', sub: 'Renal, Mobility, Skin & Care' },
-      { label: 'Beds, Toys & Bowls', href: '/beds', sub: 'Orthopedic Comfort' },
+      { label: 'Dog Food', href: '/dogs?sub=DOG-FOOD', sub: 'Dry, Wet, Fresh & Starter' },
+      { label: 'Treats & Chews', href: '/dogs?sub=DOG-TRT', sub: 'Biscuits, Jerky & Dental' },
+      { label: 'Veterinary Diets', href: '/veterinary-diets?species=Dogs', sub: '14 Clinical Condition Diets' },
+      { label: 'Pharmacy', href: '/pharmacy?species=Dogs', sub: '15 Medicine Groups' },
+      { label: 'Supplements', href: '/dogs?sub=DOG-SUP', sub: 'Joint, Skin, Gut & Liver' },
+      { label: 'Accessories', href: '/dogs?sub=DOG-ACC', sub: 'Beds, Bowls, Collars & Leashes' },
+      { label: 'Toys', href: '/dogs?sub=DOG-TOY', sub: 'Chew, Fetch & Interactive' },
+      { label: 'Clothing', href: '/dogs?sub=DOG-CLT', sub: 'Raincoats, Sweaters & Recovery' },
+      { label: 'Grooming', href: '/dogs?sub=DOG-GRM', sub: 'Shampoos, Brushes & Wipes' },
+      { label: 'Hygiene & Cleaning', href: '/dogs?sub=DOG-HYG', sub: 'Pads, Diapers & Waste Bags' },
+      { label: 'Dental Care', href: '/dogs?sub=DOG-DEN', sub: 'Brushes, Paste & Gels' },
     ],
   },
   {
@@ -62,14 +69,64 @@ const NAV_LINKS: NavItem[] = [
     href: '/cats',
     icon: Cat,
     dropdown: [
-      { label: 'Cat Dry & Wet Food', href: '/cat-food', sub: 'Kitten, Adult & Gravy' },
-      { label: 'Cat Vet Diets', href: '/veterinary-diets', sub: 'Urinary, Renal, Hairball & Care' },
-      { label: 'Cat Treats', href: '/treats', sub: 'Creamy & Crunchy' },
+      { label: 'Cat Food', href: '/cats?sub=CAT-FOOD', sub: 'Dry, Wet, Pouches & Starter' },
+      { label: 'Treats & Chews', href: '/cats?sub=CAT-TRT', sub: 'Lickable, Creamy & Catnip' },
+      { label: 'Veterinary Diets', href: '/veterinary-diets?species=Cats', sub: '13 Clinical Condition Diets' },
+      { label: 'Pharmacy', href: '/pharmacy?species=Cats', sub: '15 Medicine Groups' },
+      { label: 'Supplements', href: '/cats?sub=CAT-SUP', sub: 'Hairball, Renal & Coat Care' },
+      { label: 'Litter & Toileting', href: '/cats?sub=CAT-LIT', sub: 'Clay, Tofu, Silica & Boxes' },
+      { label: 'Scratchers & Cat Furniture', href: '/cats?sub=CAT-SCR', sub: 'Posts, Trees & Condos' },
+      { label: 'Accessories', href: '/cats?sub=CAT-ACC', sub: 'Beds, Fountains & Carriers' },
+      { label: 'Toys', href: '/cats?sub=CAT-TOY', sub: 'Wands, Catnip & Tunnels' },
+      { label: 'Grooming', href: '/cats?sub=CAT-GRM', sub: 'Shampoos & De-shedding' },
+      { label: 'Hygiene & Cleaning', href: '/cats?sub=CAT-HYG', sub: 'Odour Removers & Cleaners' },
+      { label: 'Dental Care', href: '/cats?sub=CAT-DEN', sub: 'Brushes, Paste & Gels' },
+      { label: 'Clothing', href: '/cats?sub=CAT-CLT', sub: 'Sweaters & Recovery Suits' },
     ],
   },
-  { label: 'Vet Diets', href: '/veterinary-diets', icon: HeartPulse },
-  { label: 'Medicine', href: '/healthcare', icon: ShieldCheck },
-  { label: 'Treats', href: '/treats', icon: Bone },
+  {
+    label: 'Veterinary Diets',
+    href: '/veterinary-diets',
+    icon: HeartPulse,
+    dropdown: [
+      { label: 'Renal & Kidney', href: '/veterinary-diets?collection=vd-renal-and-kidney', sub: 'Dogs & Cats' },
+      { label: 'Cardiac', href: '/veterinary-diets?collection=vd-cardiac', sub: 'Dogs & Cats' },
+      { label: 'Hepatic & Liver', href: '/veterinary-diets?collection=vd-hepatic-and-liver', sub: 'Dogs & Cats' },
+      { label: 'Gastrointestinal', href: '/veterinary-diets?collection=vd-gastrointestinal', sub: 'Dogs & Cats' },
+      { label: 'Gastrointestinal Low Fat', href: '/veterinary-diets?collection=vd-gastrointestinal-low-fat', sub: 'Dogs Only' },
+      { label: 'Hypoallergenic', href: '/veterinary-diets?collection=vd-hypoallergenic', sub: 'Dogs & Cats' },
+      { label: 'Anallergenic', href: '/veterinary-diets?collection=vd-anallergenic', sub: 'Dogs & Cats' },
+      { label: 'Urinary', href: '/veterinary-diets?collection=vd-urinary', sub: 'Dogs & Cats' },
+      { label: 'Diabetic', href: '/veterinary-diets?collection=vd-diabetic', sub: 'Dogs & Cats' },
+      { label: 'Weight Management & Satiety', href: '/veterinary-diets?collection=vd-weight-management-and-satiety', sub: 'Dogs & Cats' },
+      { label: 'Mobility & Joint', href: '/veterinary-diets?collection=vd-mobility-and-joint', sub: 'Dogs & Cats' },
+      { label: 'Recovery & Critical Care', href: '/veterinary-diets?collection=vd-recovery-and-critical-care', sub: 'Dogs & Cats' },
+      { label: 'Dermatology & Skin Support', href: '/veterinary-diets?collection=vd-dermatology-and-skin-support', sub: 'Dogs & Cats' },
+      { label: 'Other Veterinary Diets', href: '/veterinary-diets?collection=vd-other-veterinary-diets', sub: 'Dogs & Cats' },
+    ],
+  },
+  {
+    label: 'Pharmacy',
+    href: '/pharmacy',
+    icon: ShieldCheck,
+    dropdown: [
+      { label: 'Dewormers & Internal Parasites', href: '/pharmacy?collection=ph-dewormers-and-internal-parasite-control', sub: 'Dogs & Cats' },
+      { label: 'Flea & Tick Control', href: '/pharmacy?collection=ph-flea-and-tick-control', sub: 'Dogs & Cats' },
+      { label: 'Skin & Dermatology', href: '/pharmacy?collection=ph-skin-and-dermatology', sub: 'Dogs & Cats' },
+      { label: 'Eye Care', href: '/pharmacy?collection=ph-eye-care', sub: 'Dogs & Cats' },
+      { label: 'Ear Care', href: '/pharmacy?collection=ph-ear-care', sub: 'Dogs & Cats' },
+      { label: 'Wound Care & Antiseptics', href: '/pharmacy?collection=ph-wound-care-and-antiseptics', sub: 'Dogs & Cats' },
+      { label: 'Gastrointestinal Medicines', href: '/pharmacy?collection=ph-gastrointestinal-medicines', sub: 'Dogs & Cats' },
+      { label: 'Respiratory Medicines', href: '/pharmacy?collection=ph-respiratory-medicines', sub: 'Dogs & Cats' },
+      { label: 'Cardiac Medicines', href: '/pharmacy?collection=ph-cardiac-medicines', sub: 'Dogs & Cats' },
+      { label: 'Renal & Urinary Medicines', href: '/pharmacy?collection=ph-renal-and-urinary-medicines', sub: 'Dogs & Cats' },
+      { label: 'Endocrine Medicines', href: '/pharmacy?collection=ph-endocrine-medicines', sub: 'Dogs & Cats' },
+      { label: 'Pain & Anti-Inflammatory', href: '/pharmacy?collection=ph-pain-and-anti-inflammatory-medicines', sub: 'Dogs & Cats' },
+      { label: 'Antibiotics & Antimicrobials', href: '/pharmacy?collection=ph-antibiotics-and-antimicrobials', sub: 'Dogs & Cats' },
+      { label: 'Neurology Medicines', href: '/pharmacy?collection=ph-neurology-medicines', sub: 'Dogs & Cats' },
+      { label: 'Other Medicines', href: '/pharmacy?collection=ph-other-medicines', sub: 'Dogs & Cats' },
+    ],
+  },
   { label: 'Brands', href: '/brands', icon: Award },
   { label: 'Offers', href: '/offers', icon: Flame, highlight: true },
 ];
@@ -191,15 +248,15 @@ export function Navbar() {
 
       {/* Main bar */}
       <div
-        className={`max-w-7xl mx-auto px-4 flex items-center justify-between gap-3 sm:gap-4 transition-all duration-200 ${
-          scrolled ? 'py-1.5' : 'py-2.5 sm:py-3'
+        className={`max-w-7xl mx-auto px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-4 transition-all duration-200 ${
+          scrolled ? 'py-1.5' : 'py-2 sm:py-3'
         }`}
       >
-        <div className="flex items-center gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={() => setMenuOpen(!menuOpen)}
-            className="lg:hidden p-2 rounded-xl border border-slate-200 text-slate-700"
+            className="lg:hidden p-1.5 sm:p-2 rounded-xl border border-slate-200 text-slate-700 shrink-0"
             aria-label="Toggle menu"
           >
             {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -211,27 +268,27 @@ export function Navbar() {
               onError={() => setLogoSrc(FALLBACK_LOGO)}
               alt="Dr. Venky's Pet Store"
               className={`w-auto object-contain rounded-lg transition-all duration-200 ${
-                scrolled ? 'h-10 sm:h-11' : 'h-12 sm:h-14'
+                scrolled ? 'h-8 sm:h-11' : 'h-9 sm:h-14'
               }`}
             />
           </Link>
 
           {/* Delivery PIN Code Selector */}
-          <div className="relative" ref={pinRef}>
+          <div className="relative shrink-0" ref={pinRef}>
             <button
               type="button"
               onClick={() => setPinOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-orange-50/90 hover:bg-orange-100/80 border border-orange-200/80 text-left transition"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl bg-orange-50/90 hover:bg-orange-100/80 border border-orange-200/80 text-left transition"
               title="Select Delivery PIN Code"
             >
-              <MapPin className="w-4 h-4 text-brand-orange shrink-0" />
+              <MapPin className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-brand-orange shrink-0" />
               <div className="leading-tight hidden sm:block">
                 <div className="text-[10px] text-slate-500 font-medium">Deliver to</div>
                 <div className="text-xs font-bold text-slate-900 flex items-center gap-0.5">
                   {pincode} <ChevronDown className="w-3 h-3 text-slate-500" />
                 </div>
               </div>
-              <span className="sm:hidden text-xs font-bold text-slate-900">{pincode}</span>
+              <span className="sm:hidden text-[11px] font-bold text-slate-900">{pincode}</span>
             </button>
 
             {pinOpen && (
@@ -457,7 +514,11 @@ export function Navbar() {
 
                   {hasDropdown && openDropdown === item.label && (
                     <div className="absolute left-0 top-full pt-1.5 z-50">
-                      <div className="w-64 bg-white rounded-2xl shadow-xl border border-slate-200 p-2 space-y-0.5">
+                      <div
+                        className={`bg-white rounded-2xl shadow-xl border border-slate-200 p-2.5 max-h-[72vh] overflow-y-auto ${
+                          item.dropdown!.length > 6 ? 'w-[480px] grid grid-cols-2 gap-1' : 'w-64 space-y-0.5'
+                        }`}
+                      >
                         {item.dropdown!.map((sub) => (
                           <Link
                             key={sub.href + sub.label}

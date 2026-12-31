@@ -84,7 +84,7 @@ export default function PosPage() {
     try {
       const [d, p, h] = await Promise.all([
         apiFetch('/api/v1/pos/dashboard', { token }),
-        apiFetch('/api/v1/catalog/products?limit=200', { token }),
+        apiFetch('/api/v1/catalog/products?limit=200&channel=pos', { token }),
         apiFetch('/api/v1/pos/held-bills', { token }),
       ]);
       setDash(d);

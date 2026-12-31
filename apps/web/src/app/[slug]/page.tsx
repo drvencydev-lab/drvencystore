@@ -2,22 +2,52 @@ import React, { Suspense } from 'react';
 import { notFound } from 'next/navigation';
 import { CatalogView } from '@/components/CatalogView';
 
-const CATEGORY_ROUTE_MAP: Record<string, { title: string; subtitle: string; petType?: string; category?: string; offersOnly?: boolean; vetOnly?: boolean }> = {
-  dogs: { title: 'Dog Store', subtitle: 'Breed-specific kibble, wet food, treats, toys & beds for dogs.', petType: 'dog' },
-  cats: { title: 'Cat Store', subtitle: 'Complete dry & wet cat nutrition, litter, scratching toys & care.', petType: 'cat' },
-  birds: { title: 'Bird Supplies', subtitle: 'Dust-free seed mixes, pellets, mineral blocks & cages.', petType: 'bird' },
-  'dog-food': { title: 'Dog Food Online', subtitle: 'Puppy, adult & senior dog nutrition from Royal Canin, Farmina & Pedigree.', petType: 'dog', category: 'dog-food' },
-  'cat-food': { title: 'Cat Food Online', subtitle: 'Dry kibble & gravy pouches from Whiskas, Sheba, Me-O & Royal Canin.', petType: 'cat', category: 'cat-food' },
-  'bird-food': { title: 'Bird Food Online', subtitle: 'Balanced seed & pellet blends for budgies, cockatiels & parrots.', petType: 'bird', category: 'bird-food' },
-  treats: { title: 'Pet Treats & Chews', subtitle: 'Training jerky, dental sticks & healthy meat rewards.', category: 'treats' },
-  'veterinary-diets': { title: 'Veterinary Diets', subtitle: 'Clinical & therapeutic nutrition curated by Dr. Venky’s.', category: 'veterinary-diets', vetOnly: true },
-  grooming: { title: 'Pet Grooming', subtitle: 'pH-balanced shampoos, wipes, brushes & coat care.', category: 'grooming' },
-  healthcare: { title: 'Pet Healthcare & Supplements', subtitle: 'Topical sprays, dewormers, vitamins & skin care.', category: 'healthcare' },
-  accessories: { title: 'Pet Accessories', subtitle: 'Stainless steel bowls, feeders & everyday essentials.', category: 'accessories' },
-  toys: { title: 'Pet Toys', subtitle: 'Interactive balls, chew toys & feline enrichment.', category: 'toys' },
+const CATEGORY_ROUTE_MAP: Record<
+  string,
+  {
+    title: string;
+    subtitle: string;
+    petType?: string;
+    category?: string;
+    menuType?: 'veterinary_diets' | 'pharmacy';
+    offersOnly?: boolean;
+    vetOnly?: boolean;
+  }
+> = {
+  dogs: {
+    title: 'Dog Store',
+    subtitle: 'All 11 Dog groups — Food, Treats, Vet Diets, Pharmacy, Supplements, Accessories, Toys, Clothing, Grooming, Hygiene & Dental.',
+    petType: 'dog',
+  },
+  cats: {
+    title: 'Cat Store',
+    subtitle: 'All 13 Cat groups — Food, Treats, Vet Diets, Pharmacy, Supplements, Litter & Toileting, Scratchers & Furniture, Toys & Care.',
+    petType: 'cat',
+  },
+  'veterinary-diets': {
+    title: 'Veterinary Diets',
+    subtitle: 'Browse 14 verified condition-wise clinical diets for Dogs & Cats, curated by Dr. Venky’s veterinary team.',
+    menuType: 'veterinary_diets',
+  },
+  pharmacy: {
+    title: 'Veterinary Pharmacy',
+    subtitle: '15 medicine-group collections across Dogs & Cats — eligible, verified & expiry-controlled veterinary medicines.',
+    menuType: 'pharmacy',
+  },
+  healthcare: {
+    title: 'Veterinary Pharmacy & Healthcare',
+    subtitle: '15 medicine-group collections across Dogs & Cats — dewormers, flea & tick, dermatology, eye/ear & wound care.',
+    menuType: 'pharmacy',
+  },
+  'dog-food': { title: 'Dog Food Online', subtitle: 'Dry kibble, wet pouches, fresh, freeze-dried & starter dog nutrition.', petType: 'dog', category: 'DOG-FOOD' },
+  'cat-food': { title: 'Cat Food Online', subtitle: 'Complete dry kibble, wet gravy pouches, toppers & kitten formulas.', petType: 'cat', category: 'CAT-FOOD' },
+  treats: { title: 'Pet Treats & Chews', subtitle: 'Training jerky, biscuits, dental chews & lickable cat treats.', category: 'treats' },
+  grooming: { title: 'Pet Grooming', subtitle: 'pH-balanced shampoos, conditioners, brushes, wipes & coat care.', category: 'grooming' },
+  accessories: { title: 'Pet Accessories', subtitle: 'Beds, bowls, fountains, collars, leashes, carriers & feeding gear.', category: 'accessories' },
+  toys: { title: 'Pet Toys', subtitle: 'Chew toys, fetch balls, catnip wands & interactive puzzles.', category: 'toys' },
   beds: { title: 'Pet Beds & Comfort', subtitle: 'Orthopedic memory foam beds & washable mats.', category: 'beds' },
   'collars-and-leashes': { title: 'Collars & Leashes', subtitle: 'Reflective collars, harnesses & durable walking leashes.', category: 'collars-and-leashes' },
-  offers: { title: 'Special Offers & Deals', subtitle: 'Save on top pet nutrition & accessories.', offersOnly: true },
+  offers: { title: 'Special Offers & Deals', subtitle: 'Save on top pet nutrition & veterinary essentials.', offersOnly: true },
 };
 
 export default async function DynamicCategoryPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -32,6 +62,7 @@ export default async function DynamicCategoryPage({ params }: { params: Promise<
         subtitle={cfg.subtitle}
         defaultPetType={cfg.petType || 'all'}
         defaultCategory={cfg.category || ''}
+        menuType={cfg.menuType}
         offersOnly={cfg.offersOnly}
         vetOnly={cfg.vetOnly}
       />

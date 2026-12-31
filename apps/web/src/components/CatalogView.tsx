@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Filter, Search } from 'lucide-react';
 import { apiFetch, trackEvent } from '@/lib/api';
@@ -11,6 +11,7 @@ interface CatalogViewProps {
   subtitle?: string;
   defaultPetType?: string;
   defaultCategory?: string;
+  menuType?: 'veterinary_diets' | 'pharmacy';
   offersOnly?: boolean;
   vetOnly?: boolean;
 }
@@ -20,35 +21,99 @@ export function CatalogView({
   subtitle,
   defaultPetType = 'all',
   defaultCategory = '',
+  menuType,
   offersOnly = false,
   vetOnly = false,
 }: CatalogViewProps) {
   const searchParams = useSearchParams();
   const [products, setProducts] = useState<any[]>([]);
   const [brands, setBrands] = useState<any[]>([]);
-  const [categories, setCategories] = useState<any[]>([]);
-  const [petType, setPetType] = useState(defaultPetType);
-  const [category, setCategory] = useState(defaultCategory);
+  const [taxonomy, setTaxonomy] = useState<any>(null);
+
+  const initialSpecies = searchParams.get('species');
+  const [petType, setPetType] = useState(
+    initialSpecies === 'Dogs' ? 'dog' : initialSpecies === 'Cats' ? 'cat' : defaultPetType,
+  );
+  const [subcategoryCode, setSubcategoryCode] = useState(
+    searchParams.get('sub') || (defaultCategory.startsWith('DOG-') || defaultCategory.startsWith('CAT-') ? defaultCategory : ''),
+  );
+  const [leafId, setLeafId] = useState(searchParams.get('leaf') || '');
+  const [collectionSlug, setCollectionSlug] = useState(searchParams.get('collection') || '');
+  const [category, setCategory] = useState(
+    defaultCategory && !defaultCategory.startsWith('DOG-') && !defaultCategory.startsWith('CAT-') ? defaultCategory : '',
+  );
+  const [lifeStage, setLifeStage] = useState('');
+  const [foodFormat, setFoodFormat] = useState('');
   const [brand, setBrand] = useState(searchParams.get('brand') || '');
   const [search, setSearch] = useState(searchParams.get('search') || '');
   const [sort, setSort] = useState('featured');
   const [loading, setLoading] = useState(true);
 
+  // Sync URL query params when navigating between dropdown items
+  useEffect(() => {
+    const sp = searchParams.get('species');
+    if (sp === 'Dogs') setPetType('dog');
+    else if (sp === 'Cats') setPetType('cat');
+    else if (defaultPetType) setPetType(defaultPetType);
+
+    const subParam = searchParams.get('sub');
+    if (subParam !== null) {
+      setSubcategoryCode(subParam);
+      setLeafId('');
+    }
+    const leafParam = searchParams.get('leaf');
+    if (leafParam !== null) setLeafId(leafParam);
+
+    const colParam = searchParams.get('collection');
+    if (colParam !== null) setCollectionSlug(colParam);
+
+    const qParam = searchParams.get('search');
+    if (qParam !== null) setSearch(qParam);
+  }, [searchParams, defaultPetType]);
+
   useEffect(() => {
     Promise.all([
       apiFetch('/api/v1/catalog/brands').catch(() => ({ brands: [] })),
-      apiFetch('/api/v1/catalog/categories').catch(() => ({ categories: [] })),
-    ]).then(([b, c]) => {
+      apiFetch('/api/v1/catalog/taxonomy').catch(() => null),
+    ]).then(([b, t]) => {
       setBrands(b.brands || []);
-      setCategories(c.categories || []);
+      setTaxonomy(t);
     });
   }, []);
+
+  const activeRoot = useMemo(() => {
+    if (!taxonomy?.tree) return null;
+    if (petType === 'dog') return taxonomy.tree.find((r: any) => r.code === 'DOG');
+    if (petType === 'cat') return taxonomy.tree.find((r: any) => r.code === 'CAT');
+    return null;
+  }, [taxonomy, petType]);
+
+  const activeSubcategory = useMemo(() => {
+    if (!activeRoot || !subcategoryCode) return null;
+    return (activeRoot.subcategories || []).find((s: any) => s.code === subcategoryCode) || null;
+  }, [activeRoot, subcategoryCode]);
+
+  const activeCollections = useMemo(() => {
+    if (menuType === 'veterinary_diets') return taxonomy?.veterinaryDiets || [];
+    if (menuType === 'pharmacy') return taxonomy?.pharmacy || [];
+    return [];
+  }, [taxonomy, menuType]);
 
   useEffect(() => {
     setLoading(true);
     const params = new URLSearchParams();
-    if (petType && petType !== 'all') params.set('petType', petType);
+    if (petType && petType !== 'all') {
+      params.set('petType', petType);
+      if (petType === 'dog') params.set('species', 'Dogs');
+      if (petType === 'cat') params.set('species', 'Cats');
+    }
+    if (menuType) params.set('menuType', menuType);
+    if (collectionSlug) params.set('collectionSlug', collectionSlug);
+    if (subcategoryCode) params.set('subcategoryCode', subcategoryCode);
+    if (leafId) params.set('leafId', leafId);
     if (category) params.set('category', category);
+    if (lifeStage) params.set('lifeStage', lifeStage);
+    if (foodFormat) params.set('foodFormat', foodFormat);
     if (brand) params.set('brand', brand);
     if (search.trim()) {
       params.set('search', search.trim());
@@ -63,7 +128,19 @@ export function CatalogView({
       .then((res) => setProducts(res.products || []))
       .catch(() => setProducts([]))
       .finally(() => setLoading(false));
-  }, [petType, category, brand, search, sort, offersOnly, vetOnly]);
+  }, [petType, menuType, collectionSlug, subcategoryCode, leafId, category, lifeStage, foodFormat, brand, search, sort, offersOnly, vetOnly]);
+
+  const resetAll = () => {
+    setPetType(defaultPetType);
+    setSubcategoryCode('');
+    setLeafId('');
+    setCollectionSlug('');
+    setCategory('');
+    setLifeStage('');
+    setFoodFormat('');
+    setBrand('');
+    setSearch('');
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8 space-y-6">
@@ -78,8 +155,8 @@ export function CatalogView({
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter by product or SKU..."
-              className="pl-9 pr-4 py-2 rounded-xl border border-slate-200 text-sm bg-slate-50 focus:bg-white focus:outline-none focus:border-brand-green"
+              placeholder="Search product, SKU, barcode..."
+              className="w-64 sm:w-72 pl-9 pr-4 py-2 rounded-xl border border-slate-200 text-sm bg-slate-50 focus:bg-white focus:outline-none focus:border-brand-green"
             />
           </div>
           <select
@@ -95,16 +172,114 @@ export function CatalogView({
         </div>
       </div>
 
+      {/* Combined Menu Collection Pills (14 Veterinary Diets or 15 Pharmacy Groups) */}
+      {activeCollections.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+          <div className="text-xs font-bold uppercase text-slate-500">
+            {menuType === 'veterinary_diets' ? 'Browse by Health Condition (14 Collections)' : 'Browse by Medicine Group (15 Collections)'}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setCollectionSlug('')}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                !collectionSlug ? 'bg-brand-green text-white border-brand-green' : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-brand-green'
+              }`}
+            >
+              All {menuType === 'veterinary_diets' ? 'Vet Diets' : 'Pharmacy'}
+            </button>
+            {activeCollections.map((c: any) => (
+              <button
+                key={c.slug}
+                type="button"
+                onClick={() => setCollectionSlug(c.slug)}
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
+                  collectionSlug === c.slug
+                    ? 'bg-brand-green text-white border-brand-green'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-brand-green'
+                }`}
+              >
+                {c.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Species Subcategory Strip (Dogs 11 groups / Cats 13 groups) */}
+      {!menuType && activeRoot?.subcategories?.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+          <div className="text-xs font-bold uppercase text-slate-500">
+            {activeRoot.name} Categories ({activeRoot.subcategories.length} Groups)
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => { setSubcategoryCode(''); setLeafId(''); }}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                !subcategoryCode ? 'bg-brand-green text-white border-brand-green' : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-brand-green'
+              }`}
+            >
+              All {activeRoot.name}
+            </button>
+            {activeRoot.subcategories.map((s: any) => (
+              <button
+                key={s.code}
+                type="button"
+                onClick={() => { setSubcategoryCode(s.code); setLeafId(''); }}
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
+                  subcategoryCode === s.code
+                    ? 'bg-brand-green text-white border-brand-green'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-brand-green'
+                }`}
+              >
+                {s.name}
+              </button>
+            ))}
+          </div>
+          {activeSubcategory?.leaves?.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setLeafId('')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                  !leafId ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'
+                }`}
+              >
+                All {activeSubcategory.name}
+              </button>
+              {activeSubcategory.leaves.map((l: any) => (
+                <button
+                  key={l.code}
+                  type="button"
+                  onClick={() => setLeafId(l.code)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                    leafId === l.code ? 'bg-brand-blue text-white border-brand-blue' : 'bg-white text-slate-600 border-slate-200 hover:border-brand-blue'
+                  }`}
+                >
+                  {l.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="grid lg:grid-cols-12 gap-6">
         {/* Filters Sidebar */}
         <aside className="lg:col-span-3 space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-4">
-            <div className="flex items-center gap-2 font-display font-bold text-sm text-slate-900">
-              <Filter className="w-4 h-4 text-brand-green" /> Filters
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-display font-bold text-sm text-slate-900">
+                <Filter className="w-4 h-4 text-brand-green" /> Filters
+              </div>
+              <button type="button" onClick={resetAll} className="text-[11px] font-bold text-brand-blue hover:underline">
+                Reset
+              </button>
             </div>
 
             <div>
-              <label className="text-xs font-bold uppercase text-slate-500 block mb-2">Pet Type</label>
+              <label className="text-xs font-bold uppercase text-slate-500 block mb-2">Species</label>
               <div className="flex flex-wrap gap-1.5">
                 {[
                   ['all', 'All'],
@@ -113,7 +288,8 @@ export function CatalogView({
                 ].map(([val, lbl]) => (
                   <button
                     key={val}
-                    onClick={() => setPetType(val)}
+                    type="button"
+                    onClick={() => { setPetType(val); setSubcategoryCode(''); setLeafId(''); }}
                     className={`px-3 py-1 rounded-full text-xs font-semibold border ${
                       petType === val ? 'bg-brand-green text-white border-brand-green' : 'bg-slate-50 text-slate-700 border-slate-200'
                     }`}
@@ -125,18 +301,37 @@ export function CatalogView({
             </div>
 
             <div>
-              <label className="text-xs font-bold uppercase text-slate-500 block mb-2">Category</label>
+              <label className="text-xs font-bold uppercase text-slate-500 block mb-2">Life Stage</label>
               <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
+                value={lifeStage}
+                onChange={(e) => setLifeStage(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50"
               >
-                <option value="">All Categories</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.slug}>{c.name}</option>
-                ))}
+                <option value="">All Life Stages</option>
+                <option value="Puppy / Kitten">Puppy / Kitten</option>
+                <option value="Adult">Adult</option>
+                <option value="Senior">Senior</option>
+                <option value="All Stages">All Stages</option>
               </select>
             </div>
+
+            {menuType !== 'pharmacy' && (
+              <div>
+                <label className="text-xs font-bold uppercase text-slate-500 block mb-2">Food Format</label>
+                <select
+                  value={foodFormat}
+                  onChange={(e) => setFoodFormat(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50"
+                >
+                  <option value="">All Formats</option>
+                  <option value="Dry">Dry</option>
+                  <option value="Wet">Wet</option>
+                  <option value="Semi-Moist">Semi-Moist</option>
+                  <option value="Fresh">Fresh</option>
+                  <option value="Freeze-Dried">Freeze-Dried</option>
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="text-xs font-bold uppercase text-slate-500 block mb-2">Brand</label>
@@ -163,9 +358,10 @@ export function CatalogView({
           ) : products.length === 0 ? (
             <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center">
               <p className="font-display font-bold text-lg text-slate-900">No matching products found</p>
-              <p className="text-sm text-slate-500 mt-1">Try clearing filters or searching another keyword.</p>
+              <p className="text-sm text-slate-500 mt-1">Try clearing filters or selecting another subcategory / condition.</p>
               <button
-                onClick={() => { setPetType('all'); setCategory(''); setBrand(''); setSearch(''); }}
+                type="button"
+                onClick={resetAll}
                 className="mt-4 px-5 py-2 rounded-full bg-brand-green text-white text-xs font-semibold"
               >
                 Reset Filters
