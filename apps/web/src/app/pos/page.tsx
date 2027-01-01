@@ -1,28 +1,40 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StaffLoginForm } from '@/components/StaffLoginForm';
-import Link from 'next/link';
 import {
+  AlertTriangle,
   Barcode,
   CheckCircle2,
+  CloudOff,
   CreditCard,
-  DollarSign,
   Download,
+  FileText,
+  MessageCircle,
   PauseCircle,
   PlayCircle,
   Printer,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Search,
   ShoppingBag,
+  Tag,
   Trash2,
   UserCheck,
   UserPlus,
+  Wallet,
+  Wifi,
   X,
 } from 'lucide-react';
 import { API_BASE, apiFetch, FAVICON_MARK_SRC, formatINR } from '@/lib/api';
 import { useStore } from '@/lib/store';
+import {
+  enqueueOfflineBill,
+  listQueuedBills,
+  QueuedPosBill,
+  removeQueuedBill,
+} from '@/lib/pos-offline';
 
 interface PosCartItem {
   variantId: string;
@@ -35,16 +47,26 @@ interface PosCartItem {
   maxQty?: number;
   taxRate?: number;
   taxInclusive?: boolean;
+  prescriptionCheck?: boolean;
 }
 
+const isRxRequired = (val: any): boolean => {
+  if (!val) return false;
+  if (typeof val === 'boolean') return val;
+  return !/^(no|none|not required|false|0)$/i.test(String(val).trim());
+};
+
 export default function PosPage() {
-  const { session, setSession } = useStore();
+  const { session } = useStore();
   const [dash, setDash] = useState<any>(null);
   const [products, setProducts] = useState<any[]>([]);
   const [search, setSearch] = useState('');
+  const [activeFilter, setActiveFilter] = useState<string>('all');
   const [barcode, setBarcode] = useState('');
   const [cart, setCart] = useState<PosCartItem[]>([]);
   const [heldBills, setHeldBills] = useState<any[]>([]);
+
+  // Customer state
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<any>(null);
@@ -57,34 +79,64 @@ export default function PosPage() {
   const [newCustSpecies, setNewCustSpecies] = useState<'dog' | 'cat'>('dog');
   const [newCustBreed, setNewCustBreed] = useState('');
   const [newCustSaving, setNewCustSaving] = useState(false);
+
+  // PWA & Connectivity / Offline Queue
   const [deferredPwaPrompt, setDeferredPwaPrompt] = useState<any>(null);
   const [isStandalone, setIsStandalone] = useState(false);
   const [showPwaHelp, setShowPwaHelp] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
+  const [offlineQueue, setOfflineQueue] = useState<QueuedPosBill[]>([]);
+  const [syncingQueue, setSyncingQueue] = useState(false);
+
+  // Discounts, Coupons, Store Credit & Payments
   const [billDiscount, setBillDiscount] = useState(0);
   const [deliveryCharge, setDeliveryCharge] = useState(0);
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; title: string; discountAmount: number } | null>(null);
+  const [useStoreCredit, setUseStoreCredit] = useState(false);
   const [payMethod, setPayMethod] = useState<'cash' | 'upi' | 'debit_card' | 'credit_card' | 'split'>('upi');
+  const [cashTendered, setCashTendered] = useState<number>(0);
+  const [upiId, setUpiId] = useState('7386090707@ybl');
+  const [editingUpi, setEditingUpi] = useState(false);
   const [splitCash, setSplitCash] = useState(0);
   const [splitUpi, setSplitUpi] = useState(0);
   const [splitCard, setSplitCard] = useState(0);
+
+  // Modals & Reports
   const [receipt, setReceipt] = useState<any>(null);
+  const [shiftReport, setShiftReport] = useState<any>(null);
   const [shiftModal, setShiftModal] = useState<'open' | 'close' | null>(null);
   const [shiftCash, setShiftCash] = useState(2000);
-  const [returnOrderId, setReturnOrderId] = useState('');
-  const [returnReason, setReturnReason] = useState('Customer exchange');
-  const [returnRefundAmt, setReturnRefundAmt] = useState(0);
-  const [returnMethod, setReturnMethod] = useState<'cash' | 'upi' | 'debit_card' | 'store_credit'>('cash');
-  const [returnRestock, setReturnRestock] = useState(true);
-  const [showReturn, setShowReturn] = useState(false);
   const [showCashMove, setShowCashMove] = useState(false);
   const [cashMoveType, setCashMoveType] = useState<'expense' | 'withdrawal' | 'deposit'>('expense');
   const [cashMoveAmt, setCashMoveAmt] = useState(0);
   const [cashMoveReason, setCashMoveReason] = useState('');
+
+  // Partial & Full Returns
+  const [showReturn, setShowReturn] = useState(false);
+  const [returnOrderId, setReturnOrderId] = useState('');
+  const [returnBillItems, setReturnBillItems] = useState<Array<{ variantId: string; productName: string; variantName: string; maxQty: number; returnQty: number; unitPrice: number }>>([]);
+  const [returnReason, setReturnReason] = useState('Customer exchange');
+  const [returnRefundAmt, setReturnRefundAmt] = useState(0);
+  const [returnMethod, setReturnMethod] = useState<'cash' | 'upi' | 'debit_card' | 'store_credit'>('cash');
+  const [returnRestock, setReturnRestock] = useState(true);
+
   const [liveConnected, setLiveConnected] = useState(false);
-  const [msg, setMsg] = useState('');
+  const [checkingOut, setCheckingOut] = useState(false);
+  const [rxVerified, setRxVerified] = useState(false);
+  const [rxRef, setRxRef] = useState('');
+  const [msg, setMsg] = useState<{ text: string; tone: 'info' | 'ok' | 'error' } | null>(null);
+
   const barcodeRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const holdRef = useRef<() => void>(() => {});
+  const checkoutRef = useRef<() => void>(() => {});
 
   const token = session?.token;
+
+  const showToast = (text: string, tone: 'info' | 'ok' | 'error' = 'info') => {
+    setMsg({ text, tone });
+  };
 
   const loadPosData = async () => {
     if (!token) return;
@@ -98,12 +150,68 @@ export default function PosPage() {
       setProducts(p.products || []);
       setHeldBills(h.heldBills || []);
     } catch (e: any) {
-      setMsg(e.message);
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOnline(false);
+      } else {
+        showToast(e.message, 'error');
+      }
+    }
+  };
+
+  const refreshOfflineQueue = async () => {
+    const q = await listQueuedBills();
+    setOfflineQueue(q);
+  };
+
+  const syncOfflineQueue = async () => {
+    if (!token || syncingQueue) return;
+    const queued = await listQueuedBills();
+    if (!queued.length) return;
+    setSyncingQueue(true);
+    let synced = 0;
+    for (const bill of queued) {
+      try {
+        await apiFetch('/api/v1/pos/checkout', {
+          method: 'POST',
+          token,
+          body: JSON.stringify(bill.payload),
+        });
+        await removeQueuedBill(bill.idempotencyKey);
+        synced += 1;
+      } catch {
+        break;
+      }
+    }
+    await refreshOfflineQueue();
+    setSyncingQueue(false);
+    if (synced > 0) {
+      showToast(`Synced ${synced} offline bill${synced > 1 ? 's' : ''} to server.`, 'ok');
+      loadPosData();
     }
   };
 
   useEffect(() => {
     loadPosData();
+    refreshOfflineQueue();
+    if (typeof window !== 'undefined') {
+      const savedUpi = window.localStorage.getItem('drvenky_pos_upi_id');
+      if (savedUpi) setUpiId(savedUpi);
+      setIsOnline(navigator.onLine);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      syncOfflineQueue();
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
   }, [token]);
 
   // Real-time SSE sync across POS counters & online orders
@@ -111,9 +219,7 @@ export default function PosPage() {
     if (!token) return;
     const es = new EventSource(`${API_BASE}/api/v1/events/stream`);
     es.onopen = () => setLiveConnected(true);
-    es.onmessage = () => {
-      loadPosData();
-    };
+    es.onmessage = () => loadPosData();
     es.onerror = () => setLiveConnected(false);
     return () => es.close();
   }, [token]);
@@ -148,19 +254,39 @@ export default function PosPage() {
     return () => clearTimeout(timer);
   }, [customerPhone, customerName, token, selectedCustomer]);
 
-  // Counter Keyboard Shortcuts (F2 Search, F4 Hold, F8 Checkout, F9 Barcode)
-  const holdRef = useRef<() => void>(() => {});
-  const checkoutRef = useRef<() => void>(() => {});
+  // Counter Keyboard Shortcuts (F2 Search, F4 Hold, F8 Checkout, F9 Barcode, Esc Close Modal)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'F2') { e.preventDefault(); searchRef.current?.focus(); }
       if (e.key === 'F4') { e.preventDefault(); holdRef.current(); }
       if (e.key === 'F8') { e.preventDefault(); checkoutRef.current(); }
       if (e.key === 'F9') { e.preventDefault(); barcodeRef.current?.focus(); }
+      if (e.key === 'Escape') {
+        setShowNewCustomer(false);
+        setShowCashMove(false);
+        setShowReturn(false);
+        setShiftModal(null);
+        setShowPwaHelp(false);
+        setShiftReport(null);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  const categoryFilters = useMemo(() => {
+    const cats = new Map<string, string>();
+    cats.set('all', 'All Items');
+    cats.set('dog', 'Dog');
+    cats.set('cat', 'Cat');
+    cats.set('rx', 'Vet / Rx');
+    for (const p of products) {
+      if (p.category_name && cats.size < 10) {
+        cats.set(`cat:${p.category_name}`, p.category_name);
+      }
+    }
+    return Array.from(cats.entries());
+  }, [products]);
 
   if (!session || !session.user.roles.some((r) => ['super_admin', 'business_owner', 'store_manager', 'cashier'].includes(r))) {
     return (
@@ -171,24 +297,51 @@ export default function PosPage() {
     );
   }
 
-  const addVariantToCart = (v: any, productName: string) => {
+  const resetCurrentBill = (announce?: string) => {
+    setCart([]);
+    setSelectedCustomer(null);
+    setCustomerName('');
+    setCustomerPhone('');
+    setCustomerMatches([]);
+    setBillDiscount(0);
+    setDeliveryCharge(0);
+    setCouponInput('');
+    setAppliedCoupon(null);
+    setUseStoreCredit(false);
+    setCashTendered(0);
+    setSplitCash(0);
+    setSplitUpi(0);
+    setSplitCard(0);
+    setRxVerified(false);
+    setRxRef('');
+    if (announce) showToast(announce, 'info');
+    setTimeout(() => barcodeRef.current?.focus(), 50);
+  };
+
+  const handleCancelWalkaway = () => {
+    if (!cart.length && !selectedCustomer && !customerName && !customerPhone) return;
+    resetCurrentBill('Bill cancelled & customer unlinked. Ready for next customer.');
+  };
+
+  const addVariantToCart = (v: any, productName: string, productRx?: boolean) => {
     const unitPrice = Number(v.effective_pos_price ?? v.pos_price ?? v.sale_price ?? v.selling_price);
     const maxQty =
       v.stock_on_hand !== undefined
         ? Math.max(0, Number(v.stock_on_hand) - Number(v.stock_reserved || 0))
         : undefined;
     if (maxQty !== undefined && maxQty <= 0) {
-      setMsg(`${productName} (${v.variant_name}) has no available stock.`);
+      showToast(`${productName} (${v.variant_name}) is out of available stock.`, 'error');
       return;
     }
     const taxRate = Number(v.gst_rate ?? 0);
     const taxInclusive = v.tax_inclusive !== false;
+    const prescriptionCheck = isRxRequired(v.prescription_check) || isRxRequired(productRx);
     setCart((prev) => {
       const idx = prev.findIndex((x) => x.variantId === v.id);
       if (idx >= 0) {
         const nextQty = prev[idx].quantity + 1;
         if (maxQty !== undefined && nextQty > maxQty) {
-          setMsg(`Only ${maxQty} available for ${productName} (${v.variant_name}).`);
+          showToast(`Only ${maxQty} available for ${productName} (${v.variant_name}).`, 'error');
           return prev;
         }
         return prev.map((x, i) => (i === idx ? { ...x, quantity: nextQty, maxQty } : x));
@@ -206,6 +359,7 @@ export default function PosPage() {
           maxQty,
           taxRate,
           taxInclusive,
+          prescriptionCheck,
         },
       ];
     });
@@ -216,11 +370,11 @@ export default function PosPage() {
     if (!barcode.trim()) return;
     try {
       const res = await apiFetch(`/api/v1/catalog/barcode/${encodeURIComponent(barcode.trim())}`);
-      addVariantToCart(res.item, res.item.product_name);
+      addVariantToCart(res.item, res.item.product_name, res.item.prescription_check);
       setBarcode('');
-      setMsg('');
+      setMsg(null);
     } catch (err: any) {
-      setMsg(err.message);
+      showToast(err.message, 'error');
     }
   };
 
@@ -244,14 +398,47 @@ export default function PosPage() {
   );
   const inclusiveTax = Number(taxBreakdown.inclusive.toFixed(2));
   const exclusiveTax = Number(taxBreakdown.exclusive.toFixed(2));
-  const totalDiscount = Number((itemDiscountTotal + billDiscount).toFixed(2));
-  const grandTotal = Math.max(0, Number((subtotal + exclusiveTax - billDiscount + deliveryCharge).toFixed(2)));
+  const couponDiscount = appliedCoupon ? Math.min(subtotal, appliedCoupon.discountAmount) : 0;
+  const totalDiscount = Number((itemDiscountTotal + billDiscount + couponDiscount).toFixed(2));
+  const grandTotal = Math.max(0, Number((subtotal + exclusiveTax - billDiscount - couponDiscount + deliveryCharge).toFixed(2)));
   const estimatedTax = Number((inclusiveTax + exclusiveTax).toFixed(2));
+
+  const availStoreCredit = Number(selectedCustomer?.store_credit || 0);
+  const storeCreditApplied = useStoreCredit && availStoreCredit > 0 ? Math.min(availStoreCredit, grandTotal) : 0;
+  const amountDueAfterCredit = Math.max(0, Number((grandTotal - storeCreditApplied).toFixed(2)));
+  const cashChangeDue = payMethod === 'cash' && cashTendered > 0 ? Number((cashTendered - amountDueAfterCredit).toFixed(2)) : 0;
+  const hasRxItems = cart.some((i) => i.prescriptionCheck);
+
+  const upiUri = useMemo(() => {
+    if (amountDueAfterCredit <= 0 || !upiId.trim()) return '';
+    const pn = encodeURIComponent(dash?.storeSettings?.store_name || "Dr. Venky's Pet Store");
+    const tn = encodeURIComponent(`POS Bill ${customerName || 'Walk-in'}`);
+    return `upi://pay?pa=${encodeURIComponent(upiId.trim())}&pn=${pn}&am=${amountDueAfterCredit.toFixed(2)}&cu=INR&tn=${tn}`;
+  }, [amountDueAfterCredit, upiId, dash?.storeSettings?.store_name, customerName]);
 
   const maxStaffDisc =
     session.user.roles.includes('super_admin') || session.user.roles.includes('business_owner')
       ? 100
       : Number(session.user.maxDiscountPercent || 0);
+
+  const handleApplyCoupon = async () => {
+    if (!couponInput.trim() || subtotal <= 0) return;
+    try {
+      const res = await apiFetch(
+        `/api/v1/pos/coupons/validate?code=${encodeURIComponent(couponInput.trim())}&subtotal=${subtotal.toFixed(2)}`,
+        { token },
+      );
+      setAppliedCoupon({
+        code: res.coupon.code,
+        title: res.coupon.title,
+        discountAmount: Number(res.discountAmount || 0),
+      });
+      showToast(`Coupon ${res.coupon.code} applied (-${formatINR(res.discountAmount)}).`, 'ok');
+    } catch (err: any) {
+      setAppliedCoupon(null);
+      showToast(err.message, 'error');
+    }
+  };
 
   const handleInstallPosPwa = async () => {
     if (deferredPwaPrompt) {
@@ -267,7 +454,7 @@ export default function PosPage() {
     e.preventDefault();
     if (!newCustName.trim() || !newCustPhone.trim()) return;
     setNewCustSaving(true);
-    setMsg('');
+    setMsg(null);
     try {
       const res = await apiFetch('/api/v1/crm/customers', {
         method: 'POST',
@@ -292,9 +479,9 @@ export default function PosPage() {
       setNewCustEmail('');
       setNewCustPetName('');
       setNewCustBreed('');
-      setMsg(`Customer ${res.customer.full_name} saved to CRM & attached to bill.`);
+      showToast(`Customer ${res.customer.full_name} saved & attached to bill.`, 'ok');
     } catch (err: any) {
-      setMsg(err.message);
+      showToast(err.message, 'error');
     } finally {
       setNewCustSaving(false);
     }
@@ -302,23 +489,22 @@ export default function PosPage() {
 
   const handleHoldBill = async () => {
     if (!cart.length) return;
-    await apiFetch('/api/v1/pos/held-bills', {
-      method: 'POST',
-      token,
-      body: JSON.stringify({
-        label: customerName || customerPhone || `Hold ${new Date().toLocaleTimeString()}`,
-        shiftId: dash?.activeShift?.id,
-        customerId: selectedCustomer?.id || undefined,
-        payload: { cart, customerName, customerPhone, selectedCustomer, billDiscount, deliveryCharge },
-      }),
-    });
-    setCart([]);
-    setSelectedCustomer(null);
-    setCustomerName('');
-    setCustomerPhone('');
-    setBillDiscount(0);
-    setDeliveryCharge(0);
-    loadPosData();
+    try {
+      await apiFetch('/api/v1/pos/held-bills', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({
+          label: customerName || customerPhone || `Hold ${new Date().toLocaleTimeString()}`,
+          shiftId: dash?.activeShift?.id,
+          customerId: selectedCustomer?.id || undefined,
+          payload: { cart, customerName, customerPhone, selectedCustomer, billDiscount, deliveryCharge, appliedCoupon },
+        }),
+      });
+      resetCurrentBill('Bill put on hold.');
+      loadPosData();
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    }
   };
 
   const resumeHeldBill = async (hb: any) => {
@@ -329,72 +515,121 @@ export default function PosPage() {
     setCustomerPhone(p.customerPhone || '');
     setBillDiscount(p.billDiscount || 0);
     setDeliveryCharge(p.deliveryCharge || 0);
+    setAppliedCoupon(p.appliedCoupon || null);
+    setCouponInput(p.appliedCoupon?.code || '');
     await apiFetch(`/api/v1/pos/held-bills/${hb.id}`, { method: 'DELETE', token });
     loadPosData();
   };
 
   const handleCheckout = async () => {
-    if (!cart.length) return;
-    setMsg('');
-    try {
-      const payments =
-        payMethod === 'split'
-          ? [
-              ...(splitCash > 0 ? [{ method: 'cash', amount: splitCash }] : []),
-              ...(splitUpi > 0 ? [{ method: 'upi', amount: splitUpi }] : []),
-              ...(splitCard > 0 ? [{ method: 'debit_card', amount: splitCard }] : []),
-            ]
-          : [{ method: payMethod, amount: grandTotal }];
+    if (!cart.length || checkingOut) return;
+    if (hasRxItems && !rxVerified) {
+      showToast('Please verify the vet prescription checkbox before billing Rx items.', 'error');
+      return;
+    }
+    setMsg(null);
 
+    const payments: Array<{ method: string; amount: number }> = [];
+    if (storeCreditApplied > 0) {
+      payments.push({ method: 'store_credit', amount: storeCreditApplied });
+    }
+    if (amountDueAfterCredit > 0) {
       if (payMethod === 'split') {
-        const splitTotal = payments.reduce((sum, p) => sum + Number(p.amount), 0);
-        if (splitTotal + 0.01 < grandTotal) {
-          setMsg(`Split total (${formatINR(splitTotal)}) is less than Grand Total (${formatINR(grandTotal)}).`);
+        if (splitCash > 0) payments.push({ method: 'cash', amount: splitCash });
+        if (splitUpi > 0) payments.push({ method: 'upi', amount: splitUpi });
+        if (splitCard > 0) payments.push({ method: 'debit_card', amount: splitCard });
+        const splitPaid = splitCash + splitUpi + splitCard;
+        if (splitPaid + 0.01 < amountDueAfterCredit) {
+          showToast(`Split total (${formatINR(splitPaid)}) is less than Amount Due (${formatINR(amountDueAfterCredit)}).`, 'error');
           return;
         }
+      } else {
+        if (payMethod === 'cash' && cashTendered > 0 && cashTendered + 0.01 < amountDueAfterCredit) {
+          showToast(`Cash tendered (${formatINR(cashTendered)}) is less than Amount Due (${formatINR(amountDueAfterCredit)}).`, 'error');
+          return;
+        }
+        payments.push({ method: payMethod, amount: amountDueAfterCredit });
       }
+    }
 
+    const idempotencyKey = `pos-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const payload = {
+      idempotencyKey,
+      shiftId: dash?.activeShift?.id,
+      customerId: selectedCustomer?.id || undefined,
+      customerPhone: customerPhone.trim() || undefined,
+      customerName: customerName.trim() || undefined,
+      items: cart.map((c) => ({ variantId: c.variantId, quantity: c.quantity, discountPercent: c.discountPercent })),
+      discountAmount: billDiscount,
+      couponCode: appliedCoupon?.code || undefined,
+      deliveryCharge,
+      payments,
+      prescriptionVerified: hasRxItems ? rxVerified : undefined,
+      prescriptionRef: hasRxItems && rxRef.trim() ? rxRef.trim() : undefined,
+    };
+
+    setCheckingOut(true);
+    try {
       const res = await apiFetch('/api/v1/pos/checkout', {
         method: 'POST',
         token,
-        body: JSON.stringify({
-          idempotencyKey: `pos-${Date.now()}`,
-          shiftId: dash?.activeShift?.id,
-          customerId: selectedCustomer?.id || undefined,
-          customerPhone: customerPhone.trim() || undefined,
-          customerName: customerName.trim() || undefined,
-          items: cart.map((c) => ({ variantId: c.variantId, quantity: c.quantity, discountPercent: c.discountPercent })),
-          discountAmount: billDiscount,
-          deliveryCharge,
-          payments,
-        }),
+        body: JSON.stringify(payload),
       });
       setReceipt(res);
-      setCart([]);
-      setSelectedCustomer(null);
-      setCustomerName('');
-      setCustomerPhone('');
-      setBillDiscount(0);
-      setDeliveryCharge(0);
-      setSplitCash(0);
-      setSplitUpi(0);
-      setSplitCard(0);
+      resetCurrentBill();
       loadPosData();
     } catch (err: any) {
-      setMsg(err.message);
+      const isNetworkErr =
+        (typeof navigator !== 'undefined' && !navigator.onLine) ||
+        err?.name === 'TypeError' ||
+        /failed to fetch|network/i.test(String(err?.message || ''));
+      if (isNetworkErr) {
+        await enqueueOfflineBill({
+          idempotencyKey,
+          queuedAt: new Date().toISOString(),
+          grandTotal,
+          customerLabel: customerName || customerPhone || 'Walk-in',
+          payload,
+        });
+        await refreshOfflineQueue();
+        resetCurrentBill(`Offline — bill queued locally (${formatINR(grandTotal)}). Will auto-sync when online.`);
+      } else {
+        showToast(err.message, 'error');
+      }
+    } finally {
+      setCheckingOut(false);
     }
   };
   holdRef.current = handleHoldBill;
   checkoutRef.current = handleCheckout;
 
-  const handleShiftSubmit = async () => {
-    if (shiftModal === 'open') {
-      await apiFetch('/api/v1/pos/shifts/open', { method: 'POST', token, body: JSON.stringify({ openingCash: shiftCash }) });
-    } else if (shiftModal === 'close' && dash?.activeShift?.id) {
-      await apiFetch(`/api/v1/pos/shifts/${dash.activeShift.id}/close`, { method: 'POST', token, body: JSON.stringify({ actualCash: shiftCash }) });
+  const openShiftReport = async (shiftId?: string) => {
+    const id = shiftId || dash?.activeShift?.id;
+    if (!id) return;
+    try {
+      const rep = await apiFetch(`/api/v1/pos/shifts/${id}/report`, { token });
+      setShiftReport(rep);
+    } catch (err: any) {
+      showToast(err.message, 'error');
     }
-    setShiftModal(null);
-    loadPosData();
+  };
+
+  const handleShiftSubmit = async () => {
+    try {
+      if (shiftModal === 'open') {
+        await apiFetch('/api/v1/pos/shifts/open', { method: 'POST', token, body: JSON.stringify({ openingCash: shiftCash }) });
+        showToast('Shift opened.', 'ok');
+      } else if (shiftModal === 'close' && dash?.activeShift?.id) {
+        const closedId = dash.activeShift.id;
+        await apiFetch(`/api/v1/pos/shifts/${closedId}/close`, { method: 'POST', token, body: JSON.stringify({ actualCash: shiftCash }) });
+        showToast('Shift closed & reconciled.', 'ok');
+        await openShiftReport(closedId);
+      }
+      setShiftModal(null);
+      loadPosData();
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    }
   };
 
   const handleCashMovement = async (e: React.FormEvent) => {
@@ -409,9 +644,10 @@ export default function PosPage() {
       setShowCashMove(false);
       setCashMoveAmt(0);
       setCashMoveReason('');
+      showToast('Cash movement recorded.', 'ok');
       loadPosData();
     } catch (err: any) {
-      setMsg(err.message);
+      showToast(err.message, 'error');
     }
   };
 
@@ -420,13 +656,46 @@ export default function PosPage() {
       const res = await apiFetch(`/api/v1/pos/bills/${orderId}`, { token });
       setReceipt(res);
     } catch (err: any) {
-      setMsg(err.message);
+      showToast(err.message, 'error');
     }
+  };
+
+  const loadBillForReturn = async (billId: string) => {
+    try {
+      const res = await apiFetch(`/api/v1/pos/bills/${billId}`, { token });
+      setReturnOrderId(res.order.invoice_number || res.order.id);
+      const mapped = (res.items || []).map((it: any) => ({
+        variantId: it.variantId,
+        productName: it.productName,
+        variantName: it.variantName,
+        maxQty: Number(it.quantity),
+        returnQty: Number(it.quantity),
+        unitPrice: Number(it.lineTotal) / Math.max(1, Number(it.quantity)),
+      }));
+      setReturnBillItems(mapped);
+      setReturnRefundAmt(Number(res.order.total_amount || 0));
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const updateReturnItemQty = (variantId: string, qty: number) => {
+    setReturnBillItems((prev) => {
+      const next = prev.map((it) =>
+        it.variantId === variantId ? { ...it, returnQty: Math.min(it.maxQty, Math.max(0, qty)) } : it,
+      );
+      const calcRefund = next.reduce((s, it) => s + it.returnQty * it.unitPrice, 0);
+      setReturnRefundAmt(Number(calcRefund.toFixed(2)));
+      return next;
+    });
   };
 
   const handleReturnSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const selectedItems = returnBillItems
+        .filter((it) => it.returnQty > 0)
+        .map((it) => ({ variantId: it.variantId, quantity: it.returnQty }));
       const res = await apiFetch('/api/v1/pos/returns', {
         method: 'POST',
         token,
@@ -438,19 +707,58 @@ export default function PosPage() {
           refundMethod: returnMethod,
           restockInventory: returnRestock,
           shiftId: dash?.activeShift?.id,
+          items: selectedItems.length > 0 ? selectedItems : undefined,
         }),
       });
-      setMsg(`Return ${res.returnRecord.return_number} processed (${formatINR(returnRefundAmt)} via ${returnMethod})${returnRestock ? ' & stock restocked' : ''}.`);
+      showToast(
+        `${res.partial ? 'Partial return' : 'Return'} ${res.returnRecord.return_number} processed (${formatINR(returnRefundAmt)} via ${returnMethod})${returnRestock ? ' & stock restocked' : ''}.`,
+        'ok',
+      );
       setReturnOrderId('');
+      setReturnBillItems([]);
       setReturnRefundAmt(0);
       setShowReturn(false);
       loadPosData();
     } catch (err: any) {
-      setMsg(err.message);
+      showToast(err.message, 'error');
     }
   };
 
+  const sendWhatsAppReceipt = (rec: any) => {
+    const storeName = rec.store?.store_name || "Dr. Venky's Pet Store";
+    const rawPhone = String(rec.order?.customer_phone || '').replace(/[^\d]/g, '');
+    const waPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+    const itemLines = (rec.items || [])
+      .map((it: any) => `• ${it.productName} (${it.variantName || ''}) x${it.quantity} = ${formatINR(it.lineTotal)}`)
+      .join('\n');
+    const text = [
+      `*${storeName}*`,
+      `Invoice: ${rec.order.invoice_number}`,
+      `Date: ${new Date(rec.order.created_at).toLocaleString('en-IN')}`,
+      rec.order.customer_name ? `Customer: ${rec.order.customer_name}` : '',
+      '',
+      itemLines,
+      '',
+      Number(rec.order.discount_amount || 0) > 0 ? `Discount: -${formatINR(rec.order.discount_amount)}` : '',
+      Number(rec.order.tax_amount || 0) > 0 ? `GST: ${formatINR(rec.order.tax_amount)}` : '',
+      `*TOTAL PAID: ${formatINR(rec.order.total_amount)}*`,
+      '',
+      'Thank you for shopping with us! 🐾',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const url = waPhone
+      ? `https://wa.me/${waPhone}?text=${encodeURIComponent(text)}`
+      : `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(url, '_blank');
+  };
+
   const filteredProducts = products.filter((p) => {
+    if (activeFilter === 'dog' && String(p.pet_type || '').toLowerCase() !== 'dog') return false;
+    if (activeFilter === 'cat' && String(p.pet_type || '').toLowerCase() !== 'cat') return false;
+    if (activeFilter === 'rx' && !isRxRequired(p.prescription_check)) return false;
+    if (activeFilter.startsWith('cat:') && p.category_name !== activeFilter.slice(4)) return false;
+
     const q = search.trim().toLowerCase();
     if (!q) return true;
     const tokens = q.split(/\s+/).filter(Boolean);
@@ -468,26 +776,47 @@ export default function PosPage() {
   });
 
   return (
-    <div className="min-h-screen bg-slate-100 p-3 md:p-5 space-y-4">
+    <div className="min-h-screen bg-slate-100 p-3 md:p-5 space-y-3">
       {/* Top POS Dashboard Strip */}
-      <div className="bg-brand-ink text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 no-print">
+      <div className="bg-brand-ink text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 no-print">
         <div className="flex items-center gap-3">
           <img src={FAVICON_MARK_SRC} alt="" className="w-9 h-9 rounded-xl bg-white p-0.5" />
           <div>
-            <div className="font-display font-bold text-base flex items-center gap-2">
+            <div className="font-display font-bold text-base flex items-center gap-2 flex-wrap">
               Dr. Venky&apos;s Retail POS
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${liveConnected ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
-                {liveConnected ? '● Live Sync' : '○ Connecting'}
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
+                  !isOnline
+                    ? 'bg-rose-500/20 text-rose-300'
+                    : liveConnected
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-amber-500/20 text-amber-300'
+                }`}
+              >
+                {!isOnline ? <CloudOff className="w-3 h-3" /> : <Wifi className="w-3 h-3" />}
+                {!isOnline ? 'Offline Mode' : liveConnected ? 'Live Sync' : 'Connecting'}
               </span>
+              {offlineQueue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={syncOfflineQueue}
+                  disabled={syncingQueue || !isOnline}
+                  className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-extrabold hover:bg-amber-400 disabled:opacity-50"
+                >
+                  {syncingQueue ? 'Syncing...' : `Sync ${offlineQueue.length} Queued`}
+                </button>
+              )}
             </div>
             <div className="text-[11px] text-slate-300">
               Cashier: {dash?.currentCashier || session.user.fullName} •{' '}
-              {dash?.activeShift ? `Shift Open (Expected Cash: ${formatINR(dash.activeShift.expected_cash)})` : 'No Active Shift'}
+              {dash?.activeShift
+                ? `Shift Open (Expected Cash: ${formatINR(dash.activeShift.expected_cash)})`
+                : 'No Active Shift'}
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <div className="px-3 py-1.5 rounded-xl bg-white/10">Today: <strong>{formatINR(dash?.kpis?.todays_sales)}</strong></div>
           <div className="px-3 py-1.5 rounded-xl bg-white/10">Bills: <strong>{dash?.kpis?.total_transactions || 0}</strong></div>
           <div className="px-3 py-1.5 rounded-xl bg-white/10">Cash: <strong>{formatINR(dash?.collections?.cash)}</strong></div>
@@ -498,6 +827,9 @@ export default function PosPage() {
             <button onClick={() => setShiftModal('open')} className="px-3.5 py-2 rounded-xl bg-brand-green font-bold">Open Shift</button>
           ) : (
             <>
+              <button onClick={() => openShiftReport()} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 font-semibold inline-flex items-center gap-1">
+                <FileText className="w-3.5 h-3.5" /> X/Z Report
+              </button>
               <button onClick={() => setShowCashMove(!showCashMove)} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 font-semibold">
                 Cash In/Out
               </button>
@@ -511,43 +843,91 @@ export default function PosPage() {
           </button>
           {!isStandalone && (
             <button onClick={handleInstallPosPwa} className="px-3 py-2 rounded-xl bg-brand-blue hover:bg-brand-blue-dark font-bold inline-flex items-center gap-1.5">
-              <Download className="w-3.5 h-3.5" /> Install POS App
+              <Download className="w-3.5 h-3.5" /> Install POS
             </button>
           )}
-          <button onClick={loadPosData} className="p-2 rounded-xl bg-white/10 hover:bg-white/20"><RefreshCw className="w-4 h-4" /></button>
+          <button onClick={loadPosData} className="p-2 rounded-xl bg-white/10 hover:bg-white/20" title="Refresh"><RefreshCw className="w-4 h-4" /></button>
         </div>
       </div>
 
-      {msg && <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-900 no-print">{msg}</div>}
+      {/* Keyboard Shortcuts & Feedback Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 px-1 no-print">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F2 Search</span>
+          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F4 Hold</span>
+          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F8 Pay</span>
+          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F9 Scan</span>
+          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">Esc Close</span>
+        </div>
+        {msg && (
+          <div
+            className={`px-3 py-1 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+              msg.tone === 'error'
+                ? 'bg-rose-50 border-rose-300 text-rose-800'
+                : msg.tone === 'ok'
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-amber-50 border-amber-300 text-amber-900'
+            }`}
+          >
+            <span>{msg.text}</span>
+            <button type="button" onClick={() => setMsg(null)} className="opacity-60 hover:opacity-100"><X className="w-3.5 h-3.5" /></button>
+          </div>
+        )}
+      </div>
 
       {/* Main Counter Grid */}
       <div className="grid lg:grid-cols-12 gap-4 no-print">
-        {/* Left: Barcode + Instant Search + Product Grid with Thumbnails */}
+        {/* Left: Barcode + Instant Search + Category Filters + Product Grid */}
         <div className="lg:col-span-6 space-y-3">
-          <div className="bg-white rounded-2xl border border-slate-200 p-3 grid sm:grid-cols-2 gap-2.5">
-            <form onSubmit={handleBarcodeScan} className="relative">
-              <Barcode className="w-4 h-4 text-brand-green absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                ref={barcodeRef}
-                value={barcode}
-                onChange={(e) => setBarcode(e.target.value)}
-                placeholder="Scan Barcode or Enter SKU + Enter"
-                className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-emerald-50/70 border border-brand-green/30 text-sm font-mono focus:outline-none"
-              />
-            </form>
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                ref={searchRef}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Type 2+ letters: name, brand, SKU (F2)..."
-                className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-brand-green focus:outline-none"
-              />
+          <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-2.5">
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              <form onSubmit={handleBarcodeScan} className="relative">
+                <Barcode className="w-4 h-4 text-brand-green absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  ref={barcodeRef}
+                  value={barcode}
+                  onChange={(e) => setBarcode(e.target.value)}
+                  placeholder="Scan Barcode / SKU + Enter (F9)"
+                  className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-emerald-50/70 border border-brand-green/30 text-sm font-mono focus:outline-none focus:border-brand-green"
+                />
+              </form>
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  ref={searchRef}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search name, brand, SKU (F2)..."
+                  className="w-full pl-9 pr-8 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-brand-green focus:outline-none"
+                />
+                {search && (
+                  <button type="button" onClick={() => setSearch('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Category / Quick Filter Pills */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {categoryFilters.map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setActiveFilter(key)}
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition ${
+                    activeFilter === key
+                      ? 'bg-brand-ink text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[65vh] overflow-y-auto pr-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[60vh] overflow-y-auto pr-1">
             {filteredProducts.map((p) => {
               const variants = p.variants || [];
               if (!variants.length) return null;
@@ -562,7 +942,7 @@ export default function PosPage() {
                   <button
                     type="button"
                     disabled={avail0 <= 0}
-                    onClick={() => addVariantToCart(v0, p.name)}
+                    onClick={() => addVariantToCart(v0, p.name, p.prescription_check)}
                     className="flex items-start gap-2.5 text-left disabled:opacity-50"
                   >
                     <img
@@ -575,11 +955,19 @@ export default function PosPage() {
                         <span className="text-[10px] font-mono text-slate-400 truncate">
                           {v0.sku} • Avail: {avail0}
                         </span>
-                        {Number(v0.stock_reserved || 0) > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[9px] font-bold">
-                            Held: {v0.stock_reserved}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1">
+                          {isRxRequired(p.prescription_check) && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[9px] font-extrabold">Rx</span>
+                          )}
+                          {avail0 > 0 && avail0 <= 5 && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-800 text-[9px] font-bold">Low</span>
+                          )}
+                          {Number(v0.stock_reserved || 0) > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[9px] font-bold">
+                              Held: {v0.stock_reserved}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="font-display font-bold text-xs text-slate-900 line-clamp-2 mt-0.5">{p.name}</div>
                     </div>
@@ -592,7 +980,7 @@ export default function PosPage() {
                             key={vr.id}
                             type="button"
                             disabled={vr.stock_on_hand - vr.stock_reserved <= 0}
-                            onClick={() => addVariantToCart(vr, p.name)}
+                            onClick={() => addVariantToCart(vr, p.name, p.prescription_check)}
                             className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-brand-green hover:text-white text-[10px] font-bold transition disabled:opacity-50"
                           >
                             {vr.size_label || vr.variant_name} • {formatINR(vr.pos_price ?? vr.sale_price ?? vr.selling_price)}
@@ -604,7 +992,7 @@ export default function PosPage() {
                       <button
                         type="button"
                         disabled={avail0 <= 0}
-                        onClick={() => addVariantToCart(v0, p.name)}
+                        onClick={() => addVariantToCart(v0, p.name, p.prescription_check)}
                         className="w-full text-right text-sm font-extrabold text-brand-green tabular-nums"
                       >
                         {formatINR(v0.pos_price ?? v0.sale_price ?? v0.selling_price)}
@@ -614,13 +1002,18 @@ export default function PosPage() {
                 </div>
               );
             })}
+            {filteredProducts.length === 0 && (
+              <div className="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-400">
+                No matching products in this filter.
+              </div>
+            )}
           </div>
 
           {dash?.recentBills?.length > 0 && (
             <div className="bg-white rounded-2xl border border-slate-200 p-3">
               <div className="text-xs font-bold text-slate-700 mb-2">Recent Counter Bills (1-Click Reprint)</div>
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-                {dash.recentBills.slice(0, 6).map((b: any) => (
+                {dash.recentBills.slice(0, 8).map((b: any) => (
                   <button
                     key={b.id}
                     onClick={() => reprintBill(b.id)}
@@ -649,34 +1042,45 @@ export default function PosPage() {
           )}
         </div>
 
-        {/* Right: Larger, Clearer Billing Panel */}
+        {/* Right: Smooth Counter Billing Panel */}
         <div className="lg:col-span-6 bg-white rounded-3xl border-2 border-slate-200 p-5 flex flex-col justify-between space-y-4 shadow-sm">
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <h2 className="font-display font-extrabold text-lg text-slate-900 flex items-center gap-2">
-                <ShoppingBag className="w-5 h-5 text-brand-green" /> Current Bill ({cart.length} items)
+                <ShoppingBag className="w-5 h-5 text-brand-green" /> Current Bill ({cart.length})
               </h2>
               <div className="flex gap-1.5">
-                <button onClick={handleHoldBill} disabled={!cart.length} className="px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 text-xs font-semibold inline-flex items-center gap-1">
-                  <PauseCircle className="w-3.5 h-3.5" /> Hold
+                <button
+                  type="button"
+                  onClick={handleHoldBill}
+                  disabled={!cart.length}
+                  className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 disabled:opacity-40 text-amber-800 text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <PauseCircle className="w-3.5 h-3.5" /> Hold (F4)
                 </button>
-                <button onClick={() => setCart([])} disabled={!cart.length} className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold">
-                  Clear
+                <button
+                  type="button"
+                  onClick={handleCancelWalkaway}
+                  disabled={!cart.length && !selectedCustomer && !customerName && !customerPhone}
+                  className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-700 text-xs font-bold inline-flex items-center gap-1"
+                  title="Customer walked away — unlink customer and clear entire bill"
+                >
+                  <X className="w-3.5 h-3.5" /> Cancel / New Bill
                 </button>
               </div>
             </div>
 
-            {/* CRM Customer Lookup + Add New Customer */}
+            {/* CRM Customer Lookup + Unlink + Store Credit */}
             <div className="relative space-y-2">
               {selectedCustomer ? (
-                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
+                <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
                     <UserCheck className="w-4 h-4 text-brand-green shrink-0" />
                     <div className="truncate">
                       <span className="font-bold text-slate-900">{selectedCustomer.full_name}</span>
                       <span className="text-slate-600 ml-1.5">{selectedCustomer.phone}</span>
                       <span className="ml-2 px-1.5 py-0.5 rounded-full bg-white border border-emerald-200 text-[10px] font-bold uppercase text-brand-green-dark">
-                        {selectedCustomer.segment || 'customer'} • {selectedCustomer.loyalty_points || 0} pts
+                        {selectedCustomer.segment || 'customer'} • Credit: {formatINR(selectedCustomer.store_credit || 0)}
                       </span>
                     </div>
                   </div>
@@ -686,11 +1090,12 @@ export default function PosPage() {
                       setSelectedCustomer(null);
                       setCustomerName('');
                       setCustomerPhone('');
+                      setUseStoreCredit(false);
                     }}
-                    className="p-1 text-slate-500 hover:text-rose-600"
-                    title="Clear customer"
+                    className="px-2 py-1 rounded-lg bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                    title="Unlink customer from bill"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-3 h-3" /> Unlink
                   </button>
                 </div>
               ) : (
@@ -704,7 +1109,7 @@ export default function PosPage() {
                   <input
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="Customer Name"
+                    placeholder="Walk-in Customer Name"
                     className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:border-brand-green focus:outline-none"
                   />
                   <button
@@ -715,7 +1120,6 @@ export default function PosPage() {
                       setShowNewCustomer(true);
                     }}
                     className="px-3 py-2 rounded-xl bg-brand-blue hover:bg-brand-blue-dark text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
-                    title="Add New Customer to CRM"
                   >
                     <UserPlus className="w-3.5 h-3.5" /> New
                   </button>
@@ -749,14 +1153,43 @@ export default function PosPage() {
               )}
             </div>
 
-            <div className="space-y-2 max-h-64 overflow-y-auto divide-y divide-slate-100">
+            {hasRxItems && (
+              <div className="px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-900 space-y-2">
+                <div className="font-bold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                  Prescription / Vet Diet item in cart — verification required
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-1.5 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rxVerified}
+                      onChange={(e) => setRxVerified(e.target.checked)}
+                    />
+                    Vet Rx Verified
+                  </label>
+                  <input
+                    value={rxRef}
+                    onChange={(e) => setRxRef(e.target.value)}
+                    placeholder="Vet Name / Rx Ref # (optional)"
+                    className="flex-1 min-w-[160px] px-2.5 py-1 rounded-lg border border-rose-200 bg-white text-[11px]"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Cart Lines */}
+            <div className="space-y-2 max-h-56 overflow-y-auto divide-y divide-slate-100">
               {cart.map((item) => {
                 const rawLine = item.unitPrice * item.quantity;
                 const netLine = rawLine * (1 - item.discountPercent / 100);
                 return (
                   <div key={item.variantId} className="pt-2.5 flex items-center justify-between gap-2 text-xs">
                     <div className="min-w-0 flex-1">
-                      <div className="font-bold text-slate-900 truncate">{item.productName}</div>
+                      <div className="font-bold text-slate-900 truncate flex items-center gap-1.5">
+                        <span className="truncate">{item.productName}</span>
+                        {item.prescriptionCheck && <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[9px] font-extrabold shrink-0">Rx</span>}
+                      </div>
                       <div className="text-[11px] text-slate-500">{item.variantName} • {formatINR(item.unitPrice)}</div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0" title={`Item Discount % (Max ${maxStaffDisc}%)`}>
@@ -774,7 +1207,7 @@ export default function PosPage() {
                       <span className="text-[10px] font-bold text-slate-500">%</span>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <button onClick={() => setCart((p) => p.map((x) => x.variantId === item.variantId ? { ...x, quantity: Math.max(1, x.quantity - 1) } : x))} className="w-6 h-6 rounded bg-slate-100 font-bold">-</button>
+                      <button onClick={() => setCart((p) => p.map((x) => x.variantId === item.variantId ? { ...x, quantity: Math.max(1, x.quantity - 1) } : x))} className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold">-</button>
                       <span className="w-6 text-center font-bold">{item.quantity}</span>
                       <button
                         onClick={() =>
@@ -783,14 +1216,14 @@ export default function PosPage() {
                               if (x.variantId !== item.variantId) return x;
                               const nextQty = x.quantity + 1;
                               if (x.maxQty !== undefined && nextQty > x.maxQty) {
-                                setMsg(`Only ${x.maxQty} available for ${x.productName} (${x.variantName}).`);
+                                showToast(`Only ${x.maxQty} available for ${x.productName} (${x.variantName}).`, 'error');
                                 return x;
                               }
                               return { ...x, quantity: nextQty };
                             }),
                           )
                         }
-                        className="w-6 h-6 rounded bg-slate-100 font-bold"
+                        className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold"
                       >
                         +
                       </button>
@@ -801,7 +1234,7 @@ export default function PosPage() {
                         <div className="text-[10px] text-slate-400 line-through tabular-nums">{formatINR(rawLine)}</div>
                       )}
                     </div>
-                    <button onClick={() => setCart((p) => p.filter((x) => x.variantId !== item.variantId))} className="text-slate-400 hover:text-rose-600"><Trash2 className="w-3.5 h-3.5" /></button>
+                    <button onClick={() => setCart((p) => p.filter((x) => x.variantId !== item.variantId))} className="text-slate-400 hover:text-rose-600 p-1"><Trash2 className="w-3.5 h-3.5" /></button>
                   </div>
                 );
               })}
@@ -810,80 +1243,205 @@ export default function PosPage() {
           </div>
 
           <div className="border-t border-slate-200 pt-3 space-y-3">
-            <div className="grid grid-cols-2 gap-2 text-xs">
+            {/* Coupon + Discount + Delivery */}
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div className="col-span-3 sm:col-span-1">
+                <span className="text-slate-500 flex items-center gap-1"><Tag className="w-3 h-3" /> Coupon</span>
+                <div className="flex gap-1 mt-1">
+                  <input
+                    value={couponInput}
+                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                    placeholder="CODE"
+                    className="w-full px-2 py-1.5 rounded-lg border border-slate-200 uppercase font-mono text-[11px]"
+                  />
+                  {appliedCoupon ? (
+                    <button type="button" onClick={() => { setAppliedCoupon(null); setCouponInput(''); }} className="px-2 rounded-lg bg-rose-50 text-rose-700 font-bold text-[11px]">×</button>
+                  ) : (
+                    <button type="button" onClick={handleApplyCoupon} disabled={!couponInput.trim() || !cart.length} className="px-2.5 rounded-lg bg-brand-ink text-white font-bold text-[11px] disabled:opacity-40">Apply</button>
+                  )}
+                </div>
+              </div>
               <label className="block">
                 <span className="text-slate-500">Bill Discount (₹)</span>
-                <input type="number" min={0} value={billDiscount} onChange={(e) => setBillDiscount(Number(e.target.value))} className="w-full mt-1 px-2.5 py-1.5 rounded-lg border border-slate-200" />
+                <input type="number" min={0} value={billDiscount} onChange={(e) => setBillDiscount(Math.max(0, Number(e.target.value) || 0))} className="w-full mt-1 px-2.5 py-1.5 rounded-lg border border-slate-200" />
               </label>
               <label className="block">
-                <span className="text-slate-500">Delivery Charge (₹)</span>
-                <input type="number" min={0} value={deliveryCharge} onChange={(e) => setDeliveryCharge(Number(e.target.value))} className="w-full mt-1 px-2.5 py-1.5 rounded-lg border border-slate-200" />
+                <span className="text-slate-500">Delivery (₹)</span>
+                <input type="number" min={0} value={deliveryCharge} onChange={(e) => setDeliveryCharge(Math.max(0, Number(e.target.value) || 0))} className="w-full mt-1 px-2.5 py-1.5 rounded-lg border border-slate-200" />
               </label>
             </div>
 
+            {availStoreCredit > 0 && (
+              <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs cursor-pointer">
+                <span className="font-bold text-brand-blue inline-flex items-center gap-1.5">
+                  <Wallet className="w-3.5 h-3.5" /> Redeem Store Credit ({formatINR(availStoreCredit)} available)
+                </span>
+                <input type="checkbox" checked={useStoreCredit} onChange={(e) => setUseStoreCredit(e.target.checked)} />
+              </label>
+            )}
+
+            {/* Payment Method Selector */}
             <div className="flex flex-wrap gap-1.5 text-xs">
               {(['upi', 'cash', 'debit_card', 'credit_card', 'split'] as const).map((m) => (
                 <button
                   key={m}
+                  type="button"
                   onClick={() => setPayMethod(m)}
-                  className={`px-3 py-1.5 rounded-xl font-bold uppercase border ${payMethod === m ? 'bg-brand-blue text-white border-brand-blue' : 'bg-slate-50 text-slate-700 border-slate-200'}`}
+                  className={`px-3 py-2 rounded-xl font-bold uppercase border transition ${payMethod === m ? 'bg-brand-blue text-white border-brand-blue shadow-sm' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}`}
                 >
                   {m.replace('_', ' ')}
                 </button>
               ))}
             </div>
 
+            {/* Dynamic UPI QR Code */}
+            {payMethod === 'upi' && amountDueAfterCredit > 0 && (
+              <div className="rounded-2xl border border-blue-200 bg-blue-50/50 p-3 flex items-center gap-3 text-xs">
+                {upiUri && (
+                  <img
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=${encodeURIComponent(upiUri)}`}
+                    alt="UPI QR"
+                    className="w-24 h-24 rounded-xl bg-white p-1 border border-slate-200 shrink-0"
+                  />
+                )}
+                <div className="space-y-1 flex-1 min-w-0">
+                  <div className="font-bold text-slate-900 flex items-center gap-1">
+                    <QrCode className="w-3.5 h-3.5 text-brand-blue" /> Dynamic UPI QR ({formatINR(amountDueAfterCredit)})
+                  </div>
+                  {editingUpi ? (
+                    <div className="flex gap-1">
+                      <input
+                        value={upiId}
+                        onChange={(e) => setUpiId(e.target.value)}
+                        placeholder="store@upi"
+                        className="flex-1 px-2 py-1 rounded-lg border border-slate-300 text-[11px] bg-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.localStorage.setItem('drvenky_pos_upi_id', upiId.trim());
+                          setEditingUpi(false);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-brand-blue text-white font-bold text-[11px]"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-600 flex items-center gap-2">
+                      <span className="truncate font-mono">{upiId}</span>
+                      <button type="button" onClick={() => setEditingUpi(true)} className="text-brand-blue underline font-semibold">Edit UPI</button>
+                    </div>
+                  )}
+                  <p className="text-[10px] text-slate-500">Customer scans to pay exact amount automatically.</p>
+                </div>
+              </div>
+            )}
+
+            {/* Cash Tendered & Change Calculator */}
+            {payMethod === 'cash' && amountDueAfterCredit > 0 && (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-bold text-slate-700">Cash Tendered (₹)</span>
+                  <div className="flex gap-1 flex-wrap">
+                    {[amountDueAfterCredit, 500, 1000, 2000].map((amt, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => setCashTendered(Number(amt.toFixed(2)))}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-800 font-bold text-[11px] hover:bg-emerald-100"
+                      >
+                        {i === 0 ? 'Exact' : `₹${amt}`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="number"
+                    min={0}
+                    value={cashTendered || ''}
+                    onChange={(e) => setCashTendered(Number(e.target.value) || 0)}
+                    placeholder={`Enter cash received (Due: ${formatINR(amountDueAfterCredit)})`}
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-bold"
+                  />
+                  {cashTendered > 0 && (
+                    <div className={`px-3 py-2 rounded-xl font-extrabold text-sm tabular-nums ${cashChangeDue < 0 ? 'bg-rose-100 text-rose-700' : 'bg-brand-green text-white'}`}>
+                      {cashChangeDue < 0 ? `Short: ${formatINR(Math.abs(cashChangeDue))}` : `Change: ${formatINR(cashChangeDue)}`}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Split Payment */}
             {payMethod === 'split' && (
               <div className="space-y-1.5 text-xs">
                 <div className="grid grid-cols-3 gap-2">
-                  <input type="number" min={0} value={splitCash} onChange={(e) => setSplitCash(Number(e.target.value))} placeholder="Cash ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
-                  <input type="number" min={0} value={splitUpi} onChange={(e) => setSplitUpi(Number(e.target.value))} placeholder="UPI ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
-                  <input type="number" min={0} value={splitCard} onChange={(e) => setSplitCard(Number(e.target.value))} placeholder="Card ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
+                  <input type="number" min={0} value={splitCash || ''} onChange={(e) => setSplitCash(Number(e.target.value) || 0)} placeholder="Cash ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
+                  <input type="number" min={0} value={splitUpi || ''} onChange={(e) => setSplitUpi(Number(e.target.value) || 0)} placeholder="UPI ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
+                  <input type="number" min={0} value={splitCard || ''} onChange={(e) => setSplitCard(Number(e.target.value) || 0)} placeholder="Card ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
                 </div>
                 <div className="flex justify-between px-1 text-[11px] font-semibold">
                   <span className="text-slate-500">Split Total: {formatINR(splitCash + splitUpi + splitCard)}</span>
-                  <span className={splitCash + splitUpi + splitCard + 0.01 < grandTotal ? 'text-rose-600' : 'text-emerald-700'}>
-                    {splitCash + splitUpi + splitCard + 0.01 < grandTotal
-                      ? `Remaining: ${formatINR(grandTotal - (splitCash + splitUpi + splitCard))}`
-                      : `Change: ${formatINR(Math.max(0, splitCash + splitUpi + splitCard - grandTotal))}`}
+                  <span className={splitCash + splitUpi + splitCard + 0.01 < amountDueAfterCredit ? 'text-rose-600' : 'text-emerald-700'}>
+                    {splitCash + splitUpi + splitCard + 0.01 < amountDueAfterCredit
+                      ? `Remaining: ${formatINR(amountDueAfterCredit - (splitCash + splitUpi + splitCard))}`
+                      : `Change: ${formatINR(Math.max(0, splitCash + splitUpi + splitCard - amountDueAfterCredit))}`}
                   </span>
                 </div>
               </div>
             )}
 
-            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
-              <div className="flex items-center justify-between text-sm font-semibold text-slate-700">
+            {/* Totals Summary */}
+            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Gross Subtotal</span>
                 <span className="tabular-nums">{formatINR(grossSubtotal)}</span>
               </div>
-              <div className="flex items-center justify-between text-base font-bold text-brand-orange-dark">
-                <span>Total Discount (Item + Bill)</span>
-                <span className="tabular-nums">- {formatINR(totalDiscount)}</span>
-              </div>
+              {totalDiscount > 0 && (
+                <div className="flex items-center justify-between text-sm font-bold text-brand-orange-dark">
+                  <span>Total Discount {appliedCoupon ? `(${appliedCoupon.code})` : ''}</span>
+                  <span className="tabular-nums">- {formatINR(totalDiscount)}</span>
+                </div>
+              )}
               {taxEnabled && estimatedTax > 0 && (
-                <div className="flex items-center justify-between text-sm font-bold text-slate-700">
+                <div className="flex items-center justify-between text-xs font-bold text-slate-700">
                   <span>{exclusiveTax > 0 ? 'GST Tax' : 'Incl. GST Tax'}</span>
                   <span className="tabular-nums">{exclusiveTax > 0 ? `+ ${formatINR(exclusiveTax)}` : formatINR(estimatedTax)}</span>
                 </div>
               )}
               {deliveryCharge > 0 && (
-                <div className="flex items-center justify-between text-sm font-semibold text-slate-700">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                   <span>Delivery Charge</span>
                   <span className="tabular-nums">+ {formatINR(deliveryCharge)}</span>
                 </div>
               )}
-              <div className="pt-2.5 border-t border-slate-200 flex items-center justify-between">
-                <span className="text-lg font-extrabold text-slate-900">GRAND TOTAL</span>
-                <span className="text-3xl font-extrabold text-brand-green tabular-nums">{formatINR(grandTotal)}</span>
+              {storeCreditApplied > 0 && (
+                <div className="flex items-center justify-between text-xs font-bold text-brand-blue">
+                  <span>Store Credit Redeemed</span>
+                  <span className="tabular-nums">- {formatINR(storeCreditApplied)}</span>
+                </div>
+              )}
+              <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
+                <span className="text-base font-extrabold text-slate-900">
+                  {storeCreditApplied > 0 ? 'BALANCE DUE' : 'GRAND TOTAL'}
+                </span>
+                <span className="text-3xl font-extrabold text-brand-green tabular-nums">{formatINR(amountDueAfterCredit)}</span>
               </div>
             </div>
 
             <button
-              disabled={!cart.length}
+              disabled={!cart.length || checkingOut || (hasRxItems && !rxVerified)}
               onClick={handleCheckout}
-              className="w-full py-3.5 rounded-2xl bg-brand-green hover:bg-brand-green-dark disabled:bg-slate-300 text-white font-bold text-sm shadow-lg inline-flex items-center justify-center gap-2"
+              className="w-full py-3.5 rounded-2xl bg-brand-green hover:bg-brand-green-dark disabled:bg-slate-300 text-white font-bold text-sm shadow-lg inline-flex items-center justify-center gap-2 transition"
             >
-              <CreditCard className="w-4 h-4" /> Complete Sale &amp; Print Receipt
+              <CreditCard className="w-4 h-4" />
+              {checkingOut
+                ? 'Processing Sale...'
+                : hasRxItems && !rxVerified
+                  ? 'Verify Vet Rx to Complete Sale'
+                  : 'Complete Sale & Print Receipt (F8)'}
             </button>
           </div>
         </div>
@@ -895,9 +1453,7 @@ export default function PosPage() {
           <form onSubmit={handleCreateCustomer} className="bg-white rounded-3xl p-6 max-w-md w-full space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-lg text-slate-900">Add New Customer to CRM</h3>
-              <button type="button" onClick={() => setShowNewCustomer(false)} className="p-1 text-slate-400 hover:text-slate-700">
-                <X className="w-5 h-5" />
-              </button>
+              <button type="button" onClick={() => setShowNewCustomer(false)} className="p-1 text-slate-400 hover:text-slate-700"><X className="w-5 h-5" /></button>
             </div>
             <div className="space-y-2.5 text-xs">
               <input required value={newCustName} onChange={(e) => setNewCustName(e.target.value)} placeholder="Customer Full Name *" className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200" />
@@ -957,86 +1513,160 @@ export default function PosPage() {
 
       {/* Cash Movement Modal */}
       {showCashMove && (
-        <form onSubmit={handleCashMovement} className="bg-white rounded-2xl border border-slate-200 p-4 max-w-lg space-y-3 no-print">
-          <h3 className="font-display font-bold text-sm">Record Cash Register Movement</h3>
-          <div className="grid grid-cols-2 gap-2">
-            <select value={cashMoveType} onChange={(e) => setCashMoveType(e.target.value as any)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs">
-              <option value="expense">Petty Cash Expense</option>
-              <option value="withdrawal">Owner Withdrawal</option>
-              <option value="deposit">Cash Deposit</option>
-            </select>
-            <input required type="number" min={1} value={cashMoveAmt} onChange={(e) => setCashMoveAmt(Number(e.target.value))} placeholder="Amount ₹" className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
-          </div>
-          <input required value={cashMoveReason} onChange={(e) => setCashMoveReason(e.target.value)} placeholder="Reason (e.g. Courier tip, Bank deposit)" className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
-          <div className="flex gap-2">
-            <button type="button" onClick={() => setShowCashMove(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
-            <button type="submit" className="px-4 py-2 rounded-xl bg-brand-green text-white text-xs font-bold">Save Movement</button>
-          </div>
-        </form>
-      )}
-
-      {/* Return Modal */}
-      {showReturn && (
-        <form onSubmit={handleReturnSubmit} className="bg-white rounded-2xl border border-slate-200 p-4 max-w-lg space-y-3 no-print text-xs">
-          <div className="flex items-center justify-between">
-            <h3 className="font-display font-bold text-sm">Process Sales Return / Exchange</h3>
-            <button type="button" onClick={() => setShowReturn(false)} className="text-slate-400 hover:text-slate-700"><X className="w-4 h-4" /></button>
-          </div>
-          {dash?.recentBills?.length > 0 && (
-            <select
-              value=""
-              onChange={(e) => {
-                const bill = dash.recentBills.find((b: any) => b.id === e.target.value);
-                if (bill) {
-                  setReturnOrderId(bill.invoice_number || bill.id);
-                  setReturnRefundAmt(Number(bill.total_amount || 0));
-                }
-              }}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
-            >
-              <option value="">Select a recent bill (or enter below)...</option>
-              {dash.recentBills
-                .filter((b: any) => b.status !== 'returned')
-                .map((b: any) => (
-                  <option key={b.id} value={b.id}>
-                    {b.invoice_number} — {b.customer_name || 'Walk-in'} ({formatINR(b.total_amount)})
-                  </option>
-                ))}
-            </select>
-          )}
-          <input required value={returnOrderId} onChange={(e) => setReturnOrderId(e.target.value)} placeholder="Invoice Number (e.g. POS-1001) or Order UUID" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block">
-              <span className="text-slate-500">Refund Amount (₹)</span>
-              <input required type="number" min={0} step="0.01" value={returnRefundAmt} onChange={(e) => setReturnRefundAmt(Number(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
-            </label>
-            <label className="block">
-              <span className="text-slate-500">Refund Method</span>
-              <select value={returnMethod} onChange={(e) => setReturnMethod(e.target.value as any)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                <option value="cash">Cash</option>
-                <option value="upi">UPI</option>
-                <option value="debit_card">Card</option>
-                <option value="store_credit">Store Credit</option>
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4 no-print">
+          <form onSubmit={handleCashMovement} className="bg-white rounded-3xl border border-slate-200 p-6 max-w-md w-full space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-base">Record Cash Register Movement</h3>
+              <button type="button" onClick={() => setShowCashMove(false)} className="text-slate-400 hover:text-slate-700"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <select value={cashMoveType} onChange={(e) => setCashMoveType(e.target.value as any)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white">
+                <option value="expense">Petty Cash Expense</option>
+                <option value="withdrawal">Owner Withdrawal</option>
+                <option value="deposit">Cash Deposit</option>
               </select>
-            </label>
-          </div>
-          <input required value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="Return reason" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-          <label className="flex items-center gap-2 text-slate-700 font-semibold">
-            <input type="checkbox" checked={returnRestock} onChange={(e) => setReturnRestock(e.target.checked)} />
-            Restock returned items back into inventory
-          </label>
-          <button type="submit" className="px-4 py-2 rounded-xl bg-brand-orange text-white font-bold">Submit Return</button>
-        </form>
+              <input required type="number" min={1} value={cashMoveAmt || ''} onChange={(e) => setCashMoveAmt(Number(e.target.value) || 0)} placeholder="Amount ₹" className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+            </div>
+            <input required value={cashMoveReason} onChange={(e) => setCashMoveReason(e.target.value)} placeholder="Reason (e.g. Courier tip, Bank deposit)" className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setShowCashMove(false)} className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-bold">Cancel</button>
+              <button type="submit" className="flex-1 py-2.5 rounded-xl bg-brand-green text-white text-xs font-bold">Save Movement</button>
+            </div>
+          </form>
+        </div>
       )}
 
-      {/* Printable Thermal / A4 Receipt */}
+      {/* Return / Partial-Item Return Modal */}
+      {showReturn && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4 no-print">
+          <form onSubmit={handleReturnSubmit} className="bg-white rounded-3xl border border-slate-200 p-6 max-w-lg w-full space-y-3 text-xs max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-base">Process Sales Return / Partial Return</h3>
+              <button type="button" onClick={() => setShowReturn(false)} className="text-slate-400 hover:text-slate-700"><X className="w-5 h-5" /></button>
+            </div>
+            {dash?.recentBills?.length > 0 && (
+              <select
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) loadBillForReturn(e.target.value);
+                }}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50"
+              >
+                <option value="">Select a recent bill to load items...</option>
+                {dash.recentBills
+                  .filter((b: any) => b.status !== 'returned')
+                  .map((b: any) => (
+                    <option key={b.id} value={b.id}>
+                      {b.invoice_number} — {b.customer_name || 'Walk-in'} ({formatINR(b.total_amount)})
+                    </option>
+                  ))}
+              </select>
+            )}
+            <input required value={returnOrderId} onChange={(e) => setReturnOrderId(e.target.value)} placeholder="Invoice Number (e.g. POS-1001) or Order UUID" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+
+            {returnBillItems.length > 0 && (
+              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+                <div className="font-bold text-slate-700">Select Item Quantities to Return</div>
+                {returnBillItems.map((it) => (
+                  <div key={it.variantId} className="flex items-center justify-between gap-2">
+                    <div className="truncate flex-1">
+                      <span className="font-semibold text-slate-900">{it.productName}</span>
+                      <span className="text-slate-500 ml-1">({it.variantName})</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button type="button" onClick={() => updateReturnItemQty(it.variantId, it.returnQty - 1)} className="w-6 h-6 rounded bg-white border border-slate-200 font-bold">-</button>
+                      <span className="w-10 text-center font-bold">{it.returnQty}/{it.maxQty}</span>
+                      <button type="button" onClick={() => updateReturnItemQty(it.variantId, it.returnQty + 1)} className="w-6 h-6 rounded bg-white border border-slate-200 font-bold">+</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                <span className="text-slate-500">Refund Amount (₹)</span>
+                <input required type="number" min={0} step="0.01" value={returnRefundAmt} onChange={(e) => setReturnRefundAmt(Number(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+              </label>
+              <label className="block">
+                <span className="text-slate-500">Refund Method</span>
+                <select value={returnMethod} onChange={(e) => setReturnMethod(e.target.value as any)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                  <option value="cash">Cash</option>
+                  <option value="upi">UPI</option>
+                  <option value="debit_card">Card</option>
+                  <option value="store_credit">Store Credit (Wallet)</option>
+                </select>
+              </label>
+            </div>
+            <input required value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="Return reason" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+            <label className="flex items-center gap-2 text-slate-700 font-semibold">
+              <input type="checkbox" checked={returnRestock} onChange={(e) => setReturnRestock(e.target.checked)} />
+              Restock returned items back into inventory
+            </label>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setShowReturn(false)} className="flex-1 py-2.5 rounded-xl border border-slate-200 font-bold">Cancel</button>
+              <button type="submit" className="flex-1 py-2.5 rounded-xl bg-brand-orange text-white font-bold">Submit Return</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Printable X/Z Shift Report Modal */}
+      {shiftReport && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4 pos-print-modal">
+          <div className="bg-white rounded-2xl p-6 max-w-sm w-full space-y-3 text-xs font-mono pos-receipt-print">
+            <div className="text-center border-b border-dashed border-slate-300 pb-3">
+              <div className="font-bold text-sm">{shiftReport.store?.store_name || "Dr. Venky's Pet Store"}</div>
+              <div className="font-extrabold text-xs mt-1">{shiftReport.reportType} — SHIFT SUMMARY</div>
+              <div>Cashier: {shiftReport.shift.cashier_name}</div>
+              <div>Register: {shiftReport.shift.register_name}</div>
+              <div>Opened: {new Date(shiftReport.shift.opened_at).toLocaleString('en-IN')}</div>
+              {shiftReport.shift.closed_at && <div>Closed: {new Date(shiftReport.shift.closed_at).toLocaleString('en-IN')}</div>}
+            </div>
+            <div className="space-y-1 border-b border-dashed border-slate-300 pb-2">
+              <div className="flex justify-between"><span>Total Bills</span><span>{shiftReport.sales.total_bills}</span></div>
+              <div className="flex justify-between"><span>Gross Sales</span><span>{formatINR(shiftReport.sales.gross_sales)}</span></div>
+              <div className="flex justify-between"><span>Discounts</span><span>- {formatINR(shiftReport.sales.total_discounts)}</span></div>
+              <div className="flex justify-between"><span>GST Tax</span><span>{formatINR(shiftReport.sales.total_tax)}</span></div>
+              <div className="flex justify-between font-bold"><span>Net Sales</span><span>{formatINR(shiftReport.sales.net_sales)}</span></div>
+            </div>
+            <div className="space-y-1 border-b border-dashed border-slate-300 pb-2">
+              <div className="font-bold">Collections</div>
+              <div className="flex justify-between"><span>Cash</span><span>{formatINR(shiftReport.paymentsByMethod.cash)}</span></div>
+              <div className="flex justify-between"><span>UPI</span><span>{formatINR(shiftReport.paymentsByMethod.upi)}</span></div>
+              <div className="flex justify-between"><span>Card</span><span>{formatINR((shiftReport.paymentsByMethod.debit_card || 0) + (shiftReport.paymentsByMethod.credit_card || 0))}</span></div>
+              <div className="flex justify-between"><span>Store Credit</span><span>{formatINR(shiftReport.paymentsByMethod.store_credit)}</span></div>
+            </div>
+            <div className="space-y-1 border-b border-dashed border-slate-300 pb-2">
+              <div className="flex justify-between"><span>Opening Cash</span><span>{formatINR(shiftReport.shift.opening_cash)}</span></div>
+              <div className="flex justify-between"><span>Returns ({shiftReport.returns.return_count})</span><span>- {formatINR(shiftReport.returns.total_refunds)}</span></div>
+              <div className="flex justify-between font-bold"><span>Expected Cash</span><span>{formatINR(shiftReport.shift.expected_cash)}</span></div>
+              {shiftReport.shift.actual_cash !== null && shiftReport.shift.actual_cash !== undefined && (
+                <>
+                  <div className="flex justify-between"><span>Actual Counted</span><span>{formatINR(shiftReport.shift.actual_cash)}</span></div>
+                  <div className="flex justify-between font-bold"><span>Variance</span><span>{formatINR(shiftReport.shift.cash_variance)}</span></div>
+                </>
+              )}
+            </div>
+            <div className="flex gap-2 pt-2 no-print">
+              <button onClick={() => window.print()} className="flex-1 py-2 rounded-xl bg-brand-ink text-white font-sans font-bold inline-flex items-center justify-center gap-1">
+                <Printer className="w-3.5 h-3.5" /> Print Report
+              </button>
+              <button onClick={() => setShiftReport(null)} className="flex-1 py-2 rounded-xl bg-brand-green text-white font-sans font-bold">Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Printable 80mm Thermal / A4 Receipt + WhatsApp Share */}
       {receipt && (
-        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4">
-          <div className="bg-white rounded-2xl p-6 max-w-sm w-full space-y-3 text-xs font-mono">
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4 pos-print-modal">
+          <div className="bg-white rounded-2xl p-6 max-w-sm w-full space-y-3 text-xs font-mono pos-receipt-print">
             <div className="text-center border-b border-dashed border-slate-300 pb-3">
               <div className="font-bold text-sm">{receipt.store?.store_name || "Dr. Venky's Pet Store"}</div>
               <div>{receipt.store?.address_line1 || 'Sun City, Hydershakote, Hyderabad'}</div>
               <div>Ph: {receipt.store?.phone || '+91 73860 90707'}</div>
+              {receipt.store?.tax_registration_number && <div>GSTIN: {receipt.store.tax_registration_number}</div>}
               <div className="mt-1 font-bold">INVOICE: {receipt.order.invoice_number}</div>
               <div>Date: {new Date(receipt.order.created_at).toLocaleString('en-IN')}</div>
               {(receipt.order.customer_name || receipt.order.customer_phone) && (
@@ -1058,10 +1688,16 @@ export default function PosPage() {
                 <div className="flex justify-between"><span>Subtotal</span><span>{formatINR(receipt.order.subtotal)}</span></div>
               )}
               {Number(receipt.order.discount_amount || 0) > 0 && (
-                <div className="flex justify-between"><span>Discount</span><span>- {formatINR(receipt.order.discount_amount)}</span></div>
+                <div className="flex justify-between">
+                  <span>Discount {receipt.order.coupon_code ? `(${receipt.order.coupon_code})` : ''}</span>
+                  <span>- {formatINR(receipt.order.discount_amount)}</span>
+                </div>
               )}
               {Number(receipt.order.tax_amount || 0) > 0 && (
-                <div className="flex justify-between"><span>GST Tax</span><span>{formatINR(receipt.order.tax_amount)}</span></div>
+                <>
+                  <div className="flex justify-between"><span>CGST (50%)</span><span>{formatINR(Number(receipt.order.tax_amount) / 2)}</span></div>
+                  <div className="flex justify-between"><span>SGST (50%)</span><span>{formatINR(Number(receipt.order.tax_amount) / 2)}</span></div>
+                </>
               )}
               {Number(receipt.order.shipping_charge || 0) > 0 && (
                 <div className="flex justify-between"><span>Delivery</span><span>{formatINR(receipt.order.shipping_charge)}</span></div>
@@ -1082,11 +1718,14 @@ export default function PosPage() {
               </div>
             )}
             <div className="text-center text-[10px] text-slate-500">Thank you for shopping at Dr. Venky&apos;s Pet Store!</div>
-            <div className="flex gap-2 pt-2 no-print">
-              <button onClick={() => window.print()} className="flex-1 py-2 rounded-xl bg-brand-ink text-white font-sans font-bold inline-flex items-center justify-center gap-1">
+            <div className="grid grid-cols-3 gap-2 pt-2 no-print">
+              <button onClick={() => window.print()} className="py-2 rounded-xl bg-brand-ink text-white font-sans font-bold inline-flex items-center justify-center gap-1">
                 <Printer className="w-3.5 h-3.5" /> Print
               </button>
-              <button onClick={() => setReceipt(null)} className="flex-1 py-2 rounded-xl bg-brand-green text-white font-sans font-bold inline-flex items-center justify-center gap-1">
+              <button onClick={() => sendWhatsAppReceipt(receipt)} className="py-2 rounded-xl bg-[#25D366] text-white font-sans font-bold inline-flex items-center justify-center gap-1">
+                <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+              </button>
+              <button onClick={() => setReceipt(null)} className="py-2 rounded-xl bg-brand-green text-white font-sans font-bold inline-flex items-center justify-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" /> Done
               </button>
             </div>

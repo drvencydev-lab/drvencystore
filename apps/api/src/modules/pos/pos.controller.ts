@@ -8,6 +8,7 @@ import {
   NotFoundException,
   Param,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -59,7 +60,10 @@ export class PosController {
         WHERE o.source = 'pos'
         ORDER BY o.created_at DESC LIMIT 15
       `),
-      this.db.query(`SELECT tax_registration_enabled FROM store_settings LIMIT 1`),
+      this.db.query(
+        `SELECT store_name, address_line1, phone, tax_registration_enabled, tax_registration_number
+         FROM store_settings LIMIT 1`,
+      ),
     ]);
 
     const byMethod: Record<string, number> = { cash: 0, upi: 0, card: 0 };
@@ -76,6 +80,111 @@ export class PosController {
       recentBills: recentRes.rows,
       currentCashier: req.user.fullName,
       taxEnabled: Boolean(settingsRes.rows[0]?.tax_registration_enabled),
+      storeSettings: settingsRes.rows[0] || null,
+    };
+  }
+
+  @Roles('super_admin', 'business_owner', 'store_manager', 'cashier')
+  @Get('coupons/validate')
+  async validateCoupon(@Query('code') code: string, @Query('subtotal') subtotalStr?: string) {
+    if (!code?.trim()) throw new BadRequestException('Coupon code is required');
+    const subtotal = Number(subtotalStr || 0);
+    const { rows } = await this.db.query(
+      `SELECT * FROM coupons
+       WHERE UPPER(code) = UPPER($1) AND is_active = TRUE
+         AND (starts_at IS NULL OR starts_at <= NOW())
+         AND (ends_at IS NULL OR ends_at > NOW())`,
+      [code.trim()],
+    );
+    const c = rows[0];
+    if (!c) throw new BadRequestException('Invalid or expired coupon code');
+    if (c.usage_limit && Number(c.used_count) >= Number(c.usage_limit)) {
+      throw new BadRequestException('Coupon usage limit reached');
+    }
+    if (subtotal < Number(c.min_order_amount || 0)) {
+      throw new BadRequestException(`Minimum order of ₹${c.min_order_amount} required for ${c.code}`);
+    }
+    let discountAmount =
+      c.discount_type === 'percent' ? (subtotal * Number(c.discount_value)) / 100 : Number(c.discount_value);
+    if (c.max_discount_amount) {
+      discountAmount = Math.min(discountAmount, Number(c.max_discount_amount));
+    }
+    discountAmount = Math.min(subtotal, Number(discountAmount.toFixed(2)));
+    return {
+      valid: true,
+      coupon: {
+        id: c.id,
+        code: c.code,
+        title: c.title,
+        discountType: c.discount_type,
+        discountValue: Number(c.discount_value),
+      },
+      discountAmount,
+    };
+  }
+
+  @Roles('super_admin', 'business_owner', 'store_manager', 'cashier', 'accountant')
+  @Get('shifts/:id/report')
+  async getShiftReport(@Param('id') shiftId: string) {
+    const [shiftRes, ordersRes, payRes, movesRes, retRes, storeRes] = await Promise.all([
+      this.db.query(
+        `SELECT s.*, u.full_name AS cashier_name
+         FROM pos_shifts s JOIN users u ON u.id = s.cashier_id
+         WHERE s.id = $1`,
+        [shiftId],
+      ),
+      this.db.query(
+        `SELECT COUNT(*)::int AS total_bills,
+                COALESCE(SUM(subtotal),0)::numeric(12,2) AS gross_sales,
+                COALESCE(SUM(discount_amount),0)::numeric(12,2) AS total_discounts,
+                COALESCE(SUM(tax_amount),0)::numeric(12,2) AS total_tax,
+                COALESCE(SUM(total_amount),0)::numeric(12,2) AS net_sales
+         FROM orders WHERE shift_id = $1 AND source = 'pos'`,
+        [shiftId],
+      ),
+      this.db.query(
+        `SELECT op.method, COALESCE(SUM(op.amount),0)::numeric(12,2) AS total
+         FROM order_payments op
+         JOIN orders o ON o.id = op.order_id
+         WHERE o.shift_id = $1 AND op.status = 'captured'
+         GROUP BY op.method`,
+        [shiftId],
+      ),
+      this.db.query(
+        `SELECT movement_type, amount, reason, created_at
+         FROM pos_cash_movements WHERE shift_id = $1 ORDER BY created_at ASC`,
+        [shiftId],
+      ),
+      this.db.query(
+        `SELECT COUNT(*)::int AS return_count, COALESCE(SUM(r.refund_amount),0)::numeric(12,2) AS total_refunds
+         FROM order_returns r JOIN orders o ON o.id = r.order_id
+         WHERE o.shift_id = $1`,
+        [shiftId],
+      ),
+      this.db.query(`SELECT store_name, address_line1, phone, tax_registration_number FROM store_settings LIMIT 1`),
+    ]);
+    if (!shiftRes.rows[0]) throw new NotFoundException('Shift not found');
+
+    const paymentsByMethod: Record<string, number> = {
+      cash: 0,
+      upi: 0,
+      debit_card: 0,
+      credit_card: 0,
+      store_credit: 0,
+    };
+    for (const r of payRes.rows) {
+      paymentsByMethod[r.method] = (paymentsByMethod[r.method] || 0) + Number(r.total);
+    }
+
+    return {
+      reportType: shiftRes.rows[0].status === 'closed' ? 'Z-REPORT' : 'X-REPORT',
+      generatedAt: new Date().toISOString(),
+      store: storeRes.rows[0] || null,
+      shift: shiftRes.rows[0],
+      sales: ordersRes.rows[0],
+      paymentsByMethod,
+      cashMovements: movesRes.rows,
+      returns: retRes.rows[0],
     };
   }
 
@@ -196,6 +305,8 @@ export class PosController {
       deliveryCharge?: number;
       payments: Array<{ method: 'cash' | 'upi' | 'debit_card' | 'credit_card' | 'store_credit'; amount: number }>;
       notes?: string;
+      prescriptionVerified?: boolean;
+      prescriptionRef?: string;
     },
   ) {
     if (!body?.items?.length) throw new BadRequestException('Cart items are required');
@@ -240,6 +351,7 @@ export class PosController {
       let subtotal = 0;
       let totalTax = 0;
       let exclusiveTax = 0;
+      let requiresRx = false;
       const lineItems: any[] = [];
 
       for (const item of body.items) {
@@ -249,6 +361,7 @@ export class PosController {
         const vRes = await tx.query(
           `SELECT v.*, p.id AS p_id, p.name AS product_name, p.is_expiry_tracked,
                   p.active_status AS p_active_status, p.pos_visible AS p_pos_visible,
+                  COALESCE(NULLIF(v.prescription_check,''), NULLIF(p.prescription_check,''), 'Not Required') AS rx_check,
                   COALESCE(v.gst_rate, p.gst_rate, tr.rate_percent, 0) AS tax_rate,
                   COALESCE(tr.is_inclusive, TRUE) AS tax_inclusive
            FROM product_variants v
@@ -259,6 +372,9 @@ export class PosController {
         );
         const v = vRes.rows[0];
         if (!v) throw new BadRequestException(`Variant ${item.variantId} not found`);
+        if (v.rx_check && !/^(no|none|not required|false)$/i.test(String(v.rx_check).trim())) {
+          requiresRx = true;
+        }
         if (!v.p_active_status || !v.p_pos_visible || !v.pos_visible || !v.is_active) {
           throw new BadRequestException(`${v.product_name} (${v.variant_name}) is not enabled for POS billing`);
         }
@@ -326,28 +442,87 @@ export class PosController {
         });
       }
 
-      const billDiscount = Number(body.discountAmount || 0);
-      if (billDiscount < 0) {
+      let couponDiscount = 0;
+      let appliedCouponCode: string | null = null;
+      if (body.couponCode?.trim()) {
+        const cRes = await tx.query(
+          `SELECT * FROM coupons
+           WHERE UPPER(code) = UPPER($1) AND is_active = TRUE
+             AND (starts_at IS NULL OR starts_at <= NOW())
+             AND (ends_at IS NULL OR ends_at > NOW())
+           FOR UPDATE`,
+          [body.couponCode.trim()],
+        );
+        const c = cRes.rows[0];
+        if (!c) throw new BadRequestException('Invalid or expired coupon code');
+        if (c.usage_limit && Number(c.used_count) >= Number(c.usage_limit)) {
+          throw new BadRequestException('Coupon usage limit reached');
+        }
+        if (subtotal < Number(c.min_order_amount || 0)) {
+          throw new BadRequestException(`Minimum order of ₹${c.min_order_amount} required for ${c.code}`);
+        }
+        couponDiscount =
+          c.discount_type === 'percent' ? (subtotal * Number(c.discount_value)) / 100 : Number(c.discount_value);
+        if (c.max_discount_amount) {
+          couponDiscount = Math.min(couponDiscount, Number(c.max_discount_amount));
+        }
+        couponDiscount = Math.min(subtotal, Number(couponDiscount.toFixed(2)));
+        appliedCouponCode = c.code;
+        await tx.query(`UPDATE coupons SET used_count = used_count + 1 WHERE id = $1`, [c.id]);
+      }
+
+      const manualBillDiscount = Number(body.discountAmount || 0);
+      if (manualBillDiscount < 0) {
         throw new BadRequestException('Bill discount cannot be negative');
       }
-      if (billDiscount > subtotal) {
-        throw new BadRequestException('Bill discount cannot exceed subtotal');
+      if (manualBillDiscount + couponDiscount > subtotal) {
+        throw new BadRequestException('Total bill discount cannot exceed subtotal');
       }
       const isPrivileged = req.user.roles.includes('super_admin') || req.user.roles.includes('business_owner');
       const maxDiscountPct = Number(req.user.maxDiscountPercent || 0);
       if (!isPrivileged && grossSubtotal > 0) {
-        const effectiveDiscountPct = ((totalLineDiscount + billDiscount) / grossSubtotal) * 100;
+        const effectiveDiscountPct = ((totalLineDiscount + manualBillDiscount) / grossSubtotal) * 100;
         if (effectiveDiscountPct > maxDiscountPct + 0.01) {
           throw new ForbiddenException(`Total discount (${effectiveDiscountPct.toFixed(1)}%) exceeds cashier limit (${maxDiscountPct}%)`);
         }
       }
 
+      const billDiscount = Number((manualBillDiscount + couponDiscount).toFixed(2));
       const deliveryCharge = Number(body.deliveryCharge || 0);
       const totalAmount = Math.max(0, Number((subtotal + exclusiveTax - billDiscount + deliveryCharge).toFixed(2)));
       const paidTotal = body.payments.reduce((acc, p) => acc + Number(p.amount), 0);
       if (paidTotal + 0.01 < totalAmount) {
         throw new BadRequestException(`Paid amount (${paidTotal}) is less than total (${totalAmount})`);
       }
+
+      const storeCreditPayment = body.payments
+        .filter((p) => p.method === 'store_credit')
+        .reduce((acc, p) => acc + Number(p.amount), 0);
+      if (storeCreditPayment > 0) {
+        if (!customerId) {
+          throw new BadRequestException('Select a CRM customer to redeem store credit');
+        }
+        const custCreditRes = await tx.query<{ store_credit: string }>(
+          `SELECT store_credit::text FROM customers WHERE id = $1 FOR UPDATE`,
+          [customerId],
+        );
+        const availCredit = Number(custCreditRes.rows[0]?.store_credit || 0);
+        if (availCredit + 0.01 < storeCreditPayment) {
+          throw new BadRequestException(`Insufficient store credit. Available: ₹${availCredit.toFixed(2)}`);
+        }
+        await tx.query(`UPDATE customers SET store_credit = GREATEST(0, store_credit - $2) WHERE id = $1`, [
+          customerId,
+          storeCreditPayment,
+        ]);
+      }
+
+      if (requiresRx && body.prescriptionVerified === false) {
+        throw new BadRequestException('Vet prescription verification is required before billing Rx items');
+      }
+      const rxNote = requiresRx
+        ? `Rx Verified${body.prescriptionRef?.trim() ? ` (Ref: ${body.prescriptionRef.trim()})` : ''}`
+        : null;
+      const combinedNotes = [body.notes?.trim(), rxNote].filter(Boolean).join(' | ') || null;
 
       const oRes = await tx.query(
         `INSERT INTO orders (
@@ -365,11 +540,11 @@ export class PosController {
           body.shiftId || null,
           subtotal,
           billDiscount,
-          body.couponCode || null,
+          appliedCouponCode,
           totalTax,
           deliveryCharge,
           totalAmount,
-          body.notes || null,
+          combinedNotes,
         ],
       );
       const order = oRes.rows[0];
@@ -443,13 +618,14 @@ export class PosController {
         [id],
       ),
       this.db.query(
-        `SELECT sku, product_name AS "productName", variant_name AS "variantName", quantity, unit_price AS "unitPrice",
+        `SELECT variant_id AS "variantId", sku, product_name AS "productName", variant_name AS "variantName",
+                quantity, unit_price AS "unitPrice",
                 discount_amount AS "discountAmount", tax_amount AS "taxAmount", line_total AS "lineTotal"
          FROM order_items WHERE order_id = $1`,
         [id],
       ),
       this.db.query(`SELECT method, amount, status FROM order_payments WHERE order_id = $1`, [id]),
-      this.db.query(`SELECT store_name, address_line1, phone FROM store_settings LIMIT 1`),
+      this.db.query(`SELECT store_name, address_line1, phone, tax_registration_number FROM store_settings LIMIT 1`),
     ]);
     if (!oRes.rows[0]) throw new NotFoundException('Bill not found');
     return { order: oRes.rows[0], items: iRes.rows, payments: pRes.rows, store: sRes.rows[0] };
@@ -468,6 +644,7 @@ export class PosController {
       refundMethod: string;
       restockInventory?: boolean;
       shiftId?: string;
+      items?: Array<{ variantId: string; quantity: number }>;
     },
   ) {
     if (!body.orderId || !body.reason) throw new BadRequestException('orderId and reason required');
@@ -482,9 +659,48 @@ export class PosController {
         throw new BadRequestException(`Order ${origOrder.invoice_number || origOrder.order_number} has already been returned`);
       }
 
+      const prevRefRes = await tx.query<{ sum: string }>(
+        `SELECT COALESCE(SUM(refund_amount),0)::text AS sum FROM order_returns WHERE order_id = $1`,
+        [origOrder.id],
+      );
+      const alreadyRefunded = Number(prevRefRes.rows[0]?.sum || 0);
       const refundAmt = Number(body.refundAmount ?? 0);
-      if (refundAmt < 0 || refundAmt > Number(origOrder.total_amount) + 0.01) {
-        throw new BadRequestException(`Refund amount must be between ₹0 and ₹${origOrder.total_amount}`);
+      const maxRemainingRefund = Number((Number(origOrder.total_amount) - alreadyRefunded).toFixed(2));
+      if (refundAmt < 0 || refundAmt > maxRemainingRefund + 0.01) {
+        throw new BadRequestException(`Refund amount must be between ₹0 and ₹${maxRemainingRefund}`);
+      }
+
+      const orderItemsRes = await tx.query<{ variant_id: string; quantity: number }>(
+        `SELECT variant_id, quantity FROM order_items WHERE order_id = $1`,
+        [origOrder.id],
+      );
+      const isPartial = Array.isArray(body.items) && body.items.length > 0;
+      const itemsToRestock: Array<{ variant_id: string; quantity: number }> = [];
+      let allItemsReturned = !isPartial;
+
+      if (isPartial) {
+        const orderedByVariant = new Map<string, number>();
+        for (const oi of orderItemsRes.rows) {
+          orderedByVariant.set(oi.variant_id, (orderedByVariant.get(oi.variant_id) || 0) + Number(oi.quantity));
+        }
+        let returnedQtyTotal = 0;
+        const orderedQtyTotal = orderItemsRes.rows.reduce((s, r) => s + Number(r.quantity), 0);
+        for (const reqItem of body.items!) {
+          const qty = Number(reqItem.quantity);
+          if (qty <= 0) continue;
+          const orderedQty = orderedByVariant.get(reqItem.variantId) || 0;
+          if (qty > orderedQty) {
+            throw new BadRequestException(`Return quantity (${qty}) exceeds ordered quantity (${orderedQty})`);
+          }
+          returnedQtyTotal += qty;
+          itemsToRestock.push({ variant_id: reqItem.variantId, quantity: qty });
+        }
+        if (itemsToRestock.length === 0) {
+          throw new BadRequestException('Select at least one item quantity to return');
+        }
+        allItemsReturned = returnedQtyTotal >= orderedQtyTotal;
+      } else {
+        itemsToRestock.push(...orderItemsRes.rows);
       }
 
       const retNumber = `RET-${Date.now().toString().slice(-6)}`;
@@ -504,8 +720,7 @@ export class PosController {
       );
 
       if (body.restockInventory !== false) {
-        const itemsRes = await tx.query(`SELECT variant_id, quantity FROM order_items WHERE order_id = $1`, [origOrder.id]);
-        for (const item of itemsRes.rows) {
+        for (const item of itemsToRestock) {
           const vRes = await tx.query<{ stock_on_hand: number }>(
             `UPDATE product_variants SET stock_on_hand = stock_on_hand + $2 WHERE id = $1 RETURNING stock_on_hand`,
             [item.variant_id, item.quantity],
@@ -541,10 +756,19 @@ export class PosController {
             [targetShiftId, refundAmt, `Cash refund ${retNumber} (${origOrder.invoice_number})`, req.user.sub],
           );
         }
+      } else if (body.refundMethod === 'store_credit' && refundAmt > 0 && origOrder.customer_id) {
+        await tx.query(`UPDATE customers SET store_credit = store_credit + $2 WHERE id = $1`, [
+          origOrder.customer_id,
+          refundAmt,
+        ]);
       }
 
-      await tx.query(`UPDATE orders SET status = 'returned', payment_status = 'refunded', updated_at = NOW() WHERE id = $1`, [origOrder.id]);
-      return { returnRecord: rRes.rows[0] };
+      if (allItemsReturned || alreadyRefunded + refundAmt >= Number(origOrder.total_amount) - 0.01) {
+        await tx.query(`UPDATE orders SET status = 'returned', payment_status = 'refunded', updated_at = NOW() WHERE id = $1`, [origOrder.id]);
+      } else {
+        await tx.query(`UPDATE orders SET updated_at = NOW() WHERE id = $1`, [origOrder.id]);
+      }
+      return { returnRecord: rRes.rows[0], partial: !allItemsReturned };
     });
   }
 }

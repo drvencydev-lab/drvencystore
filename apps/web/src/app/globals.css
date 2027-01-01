@@ -24,7 +24,34 @@ body {
 }
 
 @media print {
+  @page {
+    size: 80mm auto;
+    margin: 2mm;
+  }
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
   .no-print {
     display: none !important;
+  }
+  .pos-print-modal {
+    position: static !important;
+    inset: auto !important;
+    background: transparent !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+  .pos-receipt-print {
+    width: 76mm !important;
+    max-width: 76mm !important;
+    margin: 0 auto !important;
+    padding: 2mm !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    font-size: 11px !important;
+    line-height: 1.35 !important;
+    color: #000000 !important;
   }
 }
