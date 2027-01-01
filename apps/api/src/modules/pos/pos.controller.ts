@@ -29,7 +29,7 @@ export class PosController {
   @Roles('super_admin', 'business_owner', 'store_manager', 'cashier', 'accountant')
   @Get('dashboard')
   async dashboard(@Req() req: any) {
-    const [kpiRes, payRes, shiftRes, recentRes] = await Promise.all([
+    const [kpiRes, payRes, shiftRes, recentRes, settingsRes] = await Promise.all([
       this.db.query(`
         SELECT COUNT(*)::int AS total_transactions,
                COALESCE(SUM(total_amount),0)::numeric(12,2) AS todays_sales,
@@ -59,6 +59,7 @@ export class PosController {
         WHERE o.source = 'pos'
         ORDER BY o.created_at DESC LIMIT 15
       `),
+      this.db.query(`SELECT tax_registration_enabled FROM store_settings LIMIT 1`),
     ]);
 
     const byMethod: Record<string, number> = { cash: 0, upi: 0, card: 0 };
@@ -74,6 +75,7 @@ export class PosController {
       activeShift: shiftRes.rows[0] || null,
       recentBills: recentRes.rows,
       currentCashier: req.user.fullName,
+      taxEnabled: Boolean(settingsRes.rows[0]?.tax_registration_enabled),
     };
   }
 
@@ -233,8 +235,11 @@ export class PosController {
       const invoiceNumber = `${settings?.pos_invoice_prefix || 'POS'}-${seqNum}`;
       const orderNumber = `ORD-${invoiceNumber}`;
 
+      let grossSubtotal = 0;
+      let totalLineDiscount = 0;
       let subtotal = 0;
       let totalTax = 0;
+      let exclusiveTax = 0;
       const lineItems: any[] = [];
 
       for (const item of body.items) {
@@ -259,8 +264,17 @@ export class PosController {
         }
 
         const discPct = Number(item.discountPercent || 0);
+        if (discPct < 0 || discPct > 100) {
+          throw new BadRequestException('Item discount percent must be between 0 and 100');
+        }
         if (discPct > Number(req.user.maxDiscountPercent || 0) && !req.user.roles.includes('super_admin') && !req.user.roles.includes('business_owner')) {
           throw new ForbiddenException(`Cashier discount limit (${req.user.maxDiscountPercent}%) exceeded`);
+        }
+
+        // Prevent selling stock reserved for online orders
+        const availableStock = Number(v.stock_on_hand) - Number(v.stock_reserved || 0);
+        if (availableStock < qty) {
+          throw new BadRequestException(`Insufficient available stock for ${v.product_name} (${v.variant_name}). Available: ${Math.max(0, availableStock)}`);
         }
 
         // Prevent selling expired products if expiry tracked
@@ -293,8 +307,11 @@ export class PosController {
           ? (v.tax_inclusive ? Number((netLine - netLine / (1 + rate / 100)).toFixed(2)) : Number(((netLine * rate) / 100).toFixed(2)))
           : 0;
 
+        grossSubtotal += lineGross;
+        totalLineDiscount += lineDiscount;
         subtotal += netLine;
         totalTax += lineTax;
+        if (!v.tax_inclusive) exclusiveTax += lineTax;
         lineItems.push({
           productId: v.p_id,
           variantId: v.id,
@@ -310,8 +327,23 @@ export class PosController {
       }
 
       const billDiscount = Number(body.discountAmount || 0);
+      if (billDiscount < 0) {
+        throw new BadRequestException('Bill discount cannot be negative');
+      }
+      if (billDiscount > subtotal) {
+        throw new BadRequestException('Bill discount cannot exceed subtotal');
+      }
+      const isPrivileged = req.user.roles.includes('super_admin') || req.user.roles.includes('business_owner');
+      const maxDiscountPct = Number(req.user.maxDiscountPercent || 0);
+      if (!isPrivileged && grossSubtotal > 0) {
+        const effectiveDiscountPct = ((totalLineDiscount + billDiscount) / grossSubtotal) * 100;
+        if (effectiveDiscountPct > maxDiscountPct + 0.01) {
+          throw new ForbiddenException(`Total discount (${effectiveDiscountPct.toFixed(1)}%) exceeds cashier limit (${maxDiscountPct}%)`);
+        }
+      }
+
       const deliveryCharge = Number(body.deliveryCharge || 0);
-      const totalAmount = Math.max(0, Number((subtotal - billDiscount + deliveryCharge).toFixed(2)));
+      const totalAmount = Math.max(0, Number((subtotal + exclusiveTax - billDiscount + deliveryCharge).toFixed(2)));
       const paidTotal = body.payments.reduce((acc, p) => acc + Number(p.amount), 0);
       if (paidTotal + 0.01 < totalAmount) {
         throw new BadRequestException(`Paid amount (${paidTotal}) is less than total (${totalAmount})`);
@@ -388,36 +420,72 @@ export class PosController {
       );
 
       this.realtime.emit('pos_sale', { invoiceNumber, totalAmount, cashier: req.user.fullName });
-      return { order, items: lineItems, payments: body.payments, store: settings };
+      const custInfo = customerId
+        ? (await tx.query(`SELECT full_name, phone FROM customers WHERE id = $1`, [customerId])).rows[0] || null
+        : null;
+      return {
+        order: { ...order, customer_name: custInfo?.full_name || body.customerName || null, customer_phone: custInfo?.phone || body.customerPhone || null },
+        items: lineItems,
+        payments: body.payments,
+        store: settings,
+      };
     });
   }
 
   @Roles('super_admin', 'business_owner', 'store_manager', 'cashier', 'accountant')
   @Get('bills/:id')
   async getBillForReprint(@Param('id') id: string) {
-    const [oRes, iRes, sRes] = await Promise.all([
-      this.db.query(`SELECT * FROM orders WHERE id = $1`, [id]),
+    const [oRes, iRes, pRes, sRes] = await Promise.all([
       this.db.query(
-        `SELECT sku, product_name AS "productName", variant_name AS "variantName", quantity, unit_price AS "unitPrice", line_total AS "lineTotal"
+        `SELECT o.*, c.full_name AS customer_name, c.phone AS customer_phone
+         FROM orders o LEFT JOIN customers c ON c.id = o.customer_id
+         WHERE o.id = $1`,
+        [id],
+      ),
+      this.db.query(
+        `SELECT sku, product_name AS "productName", variant_name AS "variantName", quantity, unit_price AS "unitPrice",
+                discount_amount AS "discountAmount", tax_amount AS "taxAmount", line_total AS "lineTotal"
          FROM order_items WHERE order_id = $1`,
         [id],
       ),
+      this.db.query(`SELECT method, amount, status FROM order_payments WHERE order_id = $1`, [id]),
       this.db.query(`SELECT store_name, address_line1, phone FROM store_settings LIMIT 1`),
     ]);
     if (!oRes.rows[0]) throw new NotFoundException('Bill not found');
-    return { order: oRes.rows[0], items: iRes.rows, store: sRes.rows[0] };
+    return { order: oRes.rows[0], items: iRes.rows, payments: pRes.rows, store: sRes.rows[0] };
   }
 
   @Roles('super_admin', 'business_owner', 'store_manager', 'cashier')
   @Post('returns')
   async createReturn(
     @Req() req: any,
-    @Body() body: { orderId: string; returnType: 'return' | 'exchange'; reason: string; refundAmount: number; refundMethod: string; restockInventory?: boolean },
+    @Body()
+    body: {
+      orderId: string;
+      returnType: 'return' | 'exchange';
+      reason: string;
+      refundAmount: number;
+      refundMethod: string;
+      restockInventory?: boolean;
+      shiftId?: string;
+    },
   ) {
     if (!body.orderId || !body.reason) throw new BadRequestException('orderId and reason required');
     return this.db.transaction(async (tx) => {
-      const oRes = await tx.query(`SELECT * FROM orders WHERE id = $1 FOR UPDATE`, [body.orderId]);
-      if (!oRes.rows[0]) throw new NotFoundException('Original order not found');
+      const oRes = await tx.query(
+        `SELECT * FROM orders WHERE id::text = $1 OR order_number = $1 OR invoice_number = $1 LIMIT 1 FOR UPDATE`,
+        [body.orderId.trim()],
+      );
+      const origOrder = oRes.rows[0];
+      if (!origOrder) throw new NotFoundException('Original order not found');
+      if (origOrder.status === 'returned') {
+        throw new BadRequestException(`Order ${origOrder.invoice_number || origOrder.order_number} has already been returned`);
+      }
+
+      const refundAmt = Number(body.refundAmount ?? 0);
+      if (refundAmt < 0 || refundAmt > Number(origOrder.total_amount) + 0.01) {
+        throw new BadRequestException(`Refund amount must be between ₹0 and ₹${origOrder.total_amount}`);
+      }
 
       const retNumber = `RET-${Date.now().toString().slice(-6)}`;
       const rRes = await tx.query(
@@ -425,10 +493,10 @@ export class PosController {
          VALUES ($1,$2,$3,$4,$5,$6,$7,'completed',$8,$8) RETURNING *`,
         [
           retNumber,
-          body.orderId,
+          origOrder.id,
           body.returnType || 'return',
           body.reason,
-          Number(body.refundAmount || 0),
+          refundAmt,
           body.refundMethod || 'cash',
           body.restockInventory ?? true,
           req.user.sub,
@@ -436,10 +504,20 @@ export class PosController {
       );
 
       if (body.restockInventory !== false) {
-        const itemsRes = await tx.query(`SELECT variant_id, quantity FROM order_items WHERE order_id = $1`, [body.orderId]);
+        const itemsRes = await tx.query(`SELECT variant_id, quantity FROM order_items WHERE order_id = $1`, [origOrder.id]);
         for (const item of itemsRes.rows) {
           const vRes = await tx.query<{ stock_on_hand: number }>(
             `UPDATE product_variants SET stock_on_hand = stock_on_hand + $2 WHERE id = $1 RETURNING stock_on_hand`,
+            [item.variant_id, item.quantity],
+          );
+          await tx.query(
+            `UPDATE inventory_batches
+             SET available_qty = available_qty + $2, status = 'active'
+             WHERE id = (
+               SELECT id FROM inventory_batches
+               WHERE variant_id = $1
+               ORDER BY received_at DESC LIMIT 1
+             )`,
             [item.variant_id, item.quantity],
           );
           await tx.query(
@@ -450,7 +528,22 @@ export class PosController {
         }
       }
 
-      await tx.query(`UPDATE orders SET status = 'returned', payment_status = 'refunded', updated_at = NOW() WHERE id = $1`, [body.orderId]);
+      if ((body.refundMethod || 'cash') === 'cash' && refundAmt > 0) {
+        const targetShiftId = body.shiftId || origOrder.shift_id;
+        if (targetShiftId) {
+          await tx.query(
+            `UPDATE pos_shifts SET expected_cash = expected_cash - $2, cash_expenses = cash_expenses + $2 WHERE id = $1 AND status = 'open'`,
+            [targetShiftId, refundAmt],
+          );
+          await tx.query(
+            `INSERT INTO pos_cash_movements (shift_id, movement_type, amount, reason, actor_id)
+             SELECT id, 'expense', $2, $3, $4 FROM pos_shifts WHERE id = $1 AND status = 'open'`,
+            [targetShiftId, refundAmt, `Cash refund ${retNumber} (${origOrder.invoice_number})`, req.user.sub],
+          );
+        }
+      }
+
+      await tx.query(`UPDATE orders SET status = 'returned', payment_status = 'refunded', updated_at = NOW() WHERE id = $1`, [origOrder.id]);
       return { returnRecord: rRes.rows[0] };
     });
   }

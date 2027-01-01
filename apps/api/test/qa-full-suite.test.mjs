@@ -216,7 +216,7 @@ test('QA-4: POS Shift, Hold Bill, Split Payment Checkout, Reprint, Return & Clos
   const close = await api(`/api/v1/pos/shifts/${shiftId}/close`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${cashierToken}` },
-    body: JSON.stringify({ actualCash: 2000 }),
+    body: JSON.stringify({ actualCash: 2000 - total }),
   });
   assert.equal(close.status, 201);
   assert.equal(Number(close.data.shift.cash_variance), 0);

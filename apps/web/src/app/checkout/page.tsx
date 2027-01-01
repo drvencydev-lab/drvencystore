@@ -19,10 +19,85 @@ export default function CheckoutPage() {
   const [paymentMethod, setPaymentMethod] = useState<'cod' | 'razorpay'>('cod');
   const [couponCode, setCouponCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<any>(null);
 
   const shipping = deliveryType === 'store_pickup' || cartSubtotal >= 999 ? 0 : 49;
+
+  const loadRazorpayScript = () =>
+    new Promise<boolean>((resolve) => {
+      if (typeof window === 'undefined') return resolve(false);
+      if ((window as any).Razorpay) return resolve(true);
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.async = true;
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+
+  const openRazorpayModal = async (orderRes: any) => {
+    const rzp = orderRes?.razorpay;
+    if (!rzp?.configured || !rzp?.keyId || !rzp?.gatewayOrderId) return;
+    setError('');
+    const loaded = await loadRazorpayScript();
+    if (!loaded || !(window as any).Razorpay) {
+      setError('Unable to load Razorpay Checkout SDK. Please check your connection and try again.');
+      return;
+    }
+
+    const rzpModal = new (window as any).Razorpay({
+      key: rzp.keyId,
+      amount: rzp.amountPaise,
+      currency: rzp.currency || 'INR',
+      name: "Dr. Venky's Pet Store",
+      description: `Order ${orderRes.order.order_number}`,
+      order_id: rzp.gatewayOrderId,
+      prefill: { name, email, contact: phone },
+      theme: { color: '#16a34a' },
+      handler: async (response: {
+        razorpay_order_id: string;
+        razorpay_payment_id: string;
+        razorpay_signature: string;
+      }) => {
+        setVerifying(true);
+        setError('');
+        try {
+          await apiFetch('/api/v1/orders/verify-payment', {
+            method: 'POST',
+            body: JSON.stringify({
+              orderId: orderRes.order.id,
+              razorpayOrderId: response.razorpay_order_id,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+            }),
+          });
+          clearCart();
+          trackEvent('purchase', {
+            transaction_id: orderRes.order.order_number,
+            value: Number(orderRes.order.total_amount),
+            currency: 'INR',
+          });
+          setResult({
+            ...orderRes,
+            paymentRequired: false,
+            order: { ...orderRes.order, status: 'confirmed', payment_status: 'paid' },
+          });
+        } catch (verifyErr: any) {
+          setError(verifyErr.message || 'Payment verification failed. Please contact support with your payment ID.');
+        } finally {
+          setVerifying(false);
+        }
+      },
+      modal: {
+        ondismiss: () => {
+          setError('Payment window closed. Your stock is reserved for 15 minutes — click Retry Payment to complete.');
+        },
+      },
+    });
+    rzpModal.open();
+  };
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,6 +125,8 @@ export default function CheckoutPage() {
       if (!res.paymentRequired) {
         clearCart();
         trackEvent('purchase', { transaction_id: res.order.order_number, value: Number(res.order.total_amount), currency: 'INR' });
+      } else if (res.razorpay?.configured && res.razorpay?.keyId) {
+        await openRazorpayModal(res);
       }
     } catch (err: any) {
       setError(err.message || 'Checkout failed');
@@ -70,12 +147,25 @@ export default function CheckoutPage() {
             Order Number: <strong className="text-slate-900">{result.order.order_number}</strong>
           </p>
           <p className="text-lg font-extrabold text-brand-green">{formatINR(result.order.total_amount)}</p>
+          {error && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">{error}</div>}
           {result.paymentRequired && (
-            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-800 text-left">
-              Stock is atomically reserved for 15 minutes against order <strong>{result.order.order_number}</strong>.
-              {result.razorpay?.configured
-                ? ` Razorpay Order ID: ${result.razorpay.gatewayOrderId}.`
-                : ' Configure RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET in backend .env to launch live Razorpay modal and verify signatures server-side.'}
+            <div className="space-y-3">
+              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-800 text-left">
+                Stock is atomically reserved for 15 minutes against order <strong>{result.order.order_number}</strong>.
+                {result.razorpay?.configured
+                  ? ` Razorpay Order ID: ${result.razorpay.gatewayOrderId}.`
+                  : ' Configure RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET in Admin → Settings or backend .env to launch the live Razorpay modal.'}
+              </div>
+              {result.razorpay?.configured && (
+                <button
+                  type="button"
+                  disabled={verifying}
+                  onClick={() => openRazorpayModal(result)}
+                  className="w-full py-3 rounded-full bg-brand-blue hover:bg-brand-blue-dark disabled:bg-slate-300 text-white font-bold text-sm"
+                >
+                  {verifying ? 'Verifying Payment...' : 'Pay Now with Razorpay'}
+                </button>
+              )}
             </div>
           )}
           <Link href="/shop" className="inline-block px-6 py-3 rounded-full bg-brand-green text-white font-bold text-sm">

@@ -32,6 +32,9 @@ interface PosCartItem {
   unitPrice: number;
   quantity: number;
   discountPercent: number;
+  maxQty?: number;
+  taxRate?: number;
+  taxInclusive?: boolean;
 }
 
 export default function PosPage() {
@@ -62,11 +65,15 @@ export default function PosPage() {
   const [payMethod, setPayMethod] = useState<'cash' | 'upi' | 'debit_card' | 'credit_card' | 'split'>('upi');
   const [splitCash, setSplitCash] = useState(0);
   const [splitUpi, setSplitUpi] = useState(0);
+  const [splitCard, setSplitCard] = useState(0);
   const [receipt, setReceipt] = useState<any>(null);
   const [shiftModal, setShiftModal] = useState<'open' | 'close' | null>(null);
   const [shiftCash, setShiftCash] = useState(2000);
   const [returnOrderId, setReturnOrderId] = useState('');
   const [returnReason, setReturnReason] = useState('Customer exchange');
+  const [returnRefundAmt, setReturnRefundAmt] = useState(0);
+  const [returnMethod, setReturnMethod] = useState<'cash' | 'upi' | 'debit_card' | 'store_credit'>('cash');
+  const [returnRestock, setReturnRestock] = useState(true);
   const [showReturn, setShowReturn] = useState(false);
   const [showCashMove, setShowCashMove] = useState(false);
   const [cashMoveType, setCashMoveType] = useState<'expense' | 'withdrawal' | 'deposit'>('expense');
@@ -142,9 +149,13 @@ export default function PosPage() {
   }, [customerPhone, customerName, token, selectedCustomer]);
 
   // Counter Keyboard Shortcuts (F2 Search, F4 Hold, F8 Checkout, F9 Barcode)
+  const holdRef = useRef<() => void>(() => {});
+  const checkoutRef = useRef<() => void>(() => {});
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'F2') { e.preventDefault(); searchRef.current?.focus(); }
+      if (e.key === 'F4') { e.preventDefault(); holdRef.current(); }
+      if (e.key === 'F8') { e.preventDefault(); checkoutRef.current(); }
       if (e.key === 'F9') { e.preventDefault(); barcodeRef.current?.focus(); }
     };
     window.addEventListener('keydown', onKey);
@@ -161,13 +172,42 @@ export default function PosPage() {
   }
 
   const addVariantToCart = (v: any, productName: string) => {
-    const unitPrice = Number(v.sale_price ?? v.selling_price);
+    const unitPrice = Number(v.effective_pos_price ?? v.pos_price ?? v.sale_price ?? v.selling_price);
+    const maxQty =
+      v.stock_on_hand !== undefined
+        ? Math.max(0, Number(v.stock_on_hand) - Number(v.stock_reserved || 0))
+        : undefined;
+    if (maxQty !== undefined && maxQty <= 0) {
+      setMsg(`${productName} (${v.variant_name}) has no available stock.`);
+      return;
+    }
+    const taxRate = Number(v.gst_rate ?? 0);
+    const taxInclusive = v.tax_inclusive !== false;
     setCart((prev) => {
       const idx = prev.findIndex((x) => x.variantId === v.id);
       if (idx >= 0) {
-        return prev.map((x, i) => (i === idx ? { ...x, quantity: x.quantity + 1 } : x));
+        const nextQty = prev[idx].quantity + 1;
+        if (maxQty !== undefined && nextQty > maxQty) {
+          setMsg(`Only ${maxQty} available for ${productName} (${v.variant_name}).`);
+          return prev;
+        }
+        return prev.map((x, i) => (i === idx ? { ...x, quantity: nextQty, maxQty } : x));
       }
-      return [...prev, { variantId: v.id, productName, variantName: v.variant_name, sku: v.sku, unitPrice, quantity: 1, discountPercent: 0 }];
+      return [
+        ...prev,
+        {
+          variantId: v.id,
+          productName,
+          variantName: v.variant_name,
+          sku: v.sku,
+          unitPrice,
+          quantity: 1,
+          discountPercent: 0,
+          maxQty,
+          taxRate,
+          taxInclusive,
+        },
+      ];
     });
   };
 
@@ -187,9 +227,26 @@ export default function PosPage() {
   const grossSubtotal = cart.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
   const itemDiscountTotal = cart.reduce((s, i) => s + i.unitPrice * i.quantity * (i.discountPercent / 100), 0);
   const subtotal = grossSubtotal - itemDiscountTotal;
+  const taxEnabled = Boolean(dash?.taxEnabled);
+  const taxBreakdown = cart.reduce(
+    (acc, i) => {
+      const rate = taxEnabled ? Number(i.taxRate || 0) : 0;
+      if (rate <= 0) return acc;
+      const netLine = i.unitPrice * i.quantity * (1 - i.discountPercent / 100);
+      if (i.taxInclusive !== false) {
+        acc.inclusive += netLine - netLine / (1 + rate / 100);
+      } else {
+        acc.exclusive += (netLine * rate) / 100;
+      }
+      return acc;
+    },
+    { inclusive: 0, exclusive: 0 },
+  );
+  const inclusiveTax = Number(taxBreakdown.inclusive.toFixed(2));
+  const exclusiveTax = Number(taxBreakdown.exclusive.toFixed(2));
   const totalDiscount = Number((itemDiscountTotal + billDiscount).toFixed(2));
-  const grandTotal = Math.max(0, Number((subtotal - billDiscount + deliveryCharge).toFixed(2)));
-  const estimatedTax = Number(((grandTotal * 18) / 118).toFixed(2));
+  const grandTotal = Math.max(0, Number((subtotal + exclusiveTax - billDiscount + deliveryCharge).toFixed(2)));
+  const estimatedTax = Number((inclusiveTax + exclusiveTax).toFixed(2));
 
   const maxStaffDisc =
     session.user.roles.includes('super_admin') || session.user.roles.includes('business_owner')
@@ -251,22 +308,27 @@ export default function PosPage() {
       body: JSON.stringify({
         label: customerName || customerPhone || `Hold ${new Date().toLocaleTimeString()}`,
         shiftId: dash?.activeShift?.id,
-        payload: { cart, customerName, customerPhone, billDiscount },
+        customerId: selectedCustomer?.id || undefined,
+        payload: { cart, customerName, customerPhone, selectedCustomer, billDiscount, deliveryCharge },
       }),
     });
     setCart([]);
+    setSelectedCustomer(null);
     setCustomerName('');
     setCustomerPhone('');
     setBillDiscount(0);
+    setDeliveryCharge(0);
     loadPosData();
   };
 
   const resumeHeldBill = async (hb: any) => {
     const p = hb.payload;
     setCart(p.cart || []);
+    setSelectedCustomer(p.selectedCustomer || null);
     setCustomerName(p.customerName || '');
     setCustomerPhone(p.customerPhone || '');
     setBillDiscount(p.billDiscount || 0);
+    setDeliveryCharge(p.deliveryCharge || 0);
     await apiFetch(`/api/v1/pos/held-bills/${hb.id}`, { method: 'DELETE', token });
     loadPosData();
   };
@@ -280,8 +342,17 @@ export default function PosPage() {
           ? [
               ...(splitCash > 0 ? [{ method: 'cash', amount: splitCash }] : []),
               ...(splitUpi > 0 ? [{ method: 'upi', amount: splitUpi }] : []),
+              ...(splitCard > 0 ? [{ method: 'debit_card', amount: splitCard }] : []),
             ]
           : [{ method: payMethod, amount: grandTotal }];
+
+      if (payMethod === 'split') {
+        const splitTotal = payments.reduce((sum, p) => sum + Number(p.amount), 0);
+        if (splitTotal + 0.01 < grandTotal) {
+          setMsg(`Split total (${formatINR(splitTotal)}) is less than Grand Total (${formatINR(grandTotal)}).`);
+          return;
+        }
+      }
 
       const res = await apiFetch('/api/v1/pos/checkout', {
         method: 'POST',
@@ -305,11 +376,16 @@ export default function PosPage() {
       setCustomerPhone('');
       setBillDiscount(0);
       setDeliveryCharge(0);
+      setSplitCash(0);
+      setSplitUpi(0);
+      setSplitCard(0);
       loadPosData();
     } catch (err: any) {
       setMsg(err.message);
     }
   };
+  holdRef.current = handleHoldBill;
+  checkoutRef.current = handleCheckout;
 
   const handleShiftSubmit = async () => {
     if (shiftModal === 'open') {
@@ -354,9 +430,19 @@ export default function PosPage() {
       const res = await apiFetch('/api/v1/pos/returns', {
         method: 'POST',
         token,
-        body: JSON.stringify({ orderId: returnOrderId, returnType: 'return', reason: returnReason, refundAmount: 0, refundMethod: 'cash', restockInventory: true }),
+        body: JSON.stringify({
+          orderId: returnOrderId.trim(),
+          returnType: 'return',
+          reason: returnReason,
+          refundAmount: Number(returnRefundAmt || 0),
+          refundMethod: returnMethod,
+          restockInventory: returnRestock,
+          shiftId: dash?.activeShift?.id,
+        }),
       });
-      setMsg(`Return ${res.returnRecord.return_number} processed & stock restocked.`);
+      setMsg(`Return ${res.returnRecord.return_number} processed (${formatINR(returnRefundAmt)} via ${returnMethod})${returnRestock ? ' & stock restocked' : ''}.`);
+      setReturnOrderId('');
+      setReturnRefundAmt(0);
       setShowReturn(false);
       loadPosData();
     } catch (err: any) {
@@ -509,7 +595,7 @@ export default function PosPage() {
                             onClick={() => addVariantToCart(vr, p.name)}
                             className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-brand-green hover:text-white text-[10px] font-bold transition disabled:opacity-50"
                           >
-                            {vr.size_label || vr.variant_name} • {formatINR(vr.sale_price ?? vr.selling_price)}
+                            {vr.size_label || vr.variant_name} • {formatINR(vr.pos_price ?? vr.sale_price ?? vr.selling_price)}
                             {Number(vr.stock_reserved || 0) > 0 ? ` (${vr.stock_reserved} held)` : ''}
                           </button>
                         ))}
@@ -521,7 +607,7 @@ export default function PosPage() {
                         onClick={() => addVariantToCart(v0, p.name)}
                         className="w-full text-right text-sm font-extrabold text-brand-green tabular-nums"
                       >
-                        {formatINR(v0.sale_price ?? v0.selling_price)}
+                        {formatINR(v0.pos_price ?? v0.sale_price ?? v0.selling_price)}
                       </button>
                     )}
                   </div>
@@ -690,7 +776,24 @@ export default function PosPage() {
                     <div className="flex items-center gap-1 shrink-0">
                       <button onClick={() => setCart((p) => p.map((x) => x.variantId === item.variantId ? { ...x, quantity: Math.max(1, x.quantity - 1) } : x))} className="w-6 h-6 rounded bg-slate-100 font-bold">-</button>
                       <span className="w-6 text-center font-bold">{item.quantity}</span>
-                      <button onClick={() => setCart((p) => p.map((x) => x.variantId === item.variantId ? { ...x, quantity: x.quantity + 1 } : x))} className="w-6 h-6 rounded bg-slate-100 font-bold">+</button>
+                      <button
+                        onClick={() =>
+                          setCart((p) =>
+                            p.map((x) => {
+                              if (x.variantId !== item.variantId) return x;
+                              const nextQty = x.quantity + 1;
+                              if (x.maxQty !== undefined && nextQty > x.maxQty) {
+                                setMsg(`Only ${x.maxQty} available for ${x.productName} (${x.variantName}).`);
+                                return x;
+                              }
+                              return { ...x, quantity: nextQty };
+                            }),
+                          )
+                        }
+                        className="w-6 h-6 rounded bg-slate-100 font-bold"
+                      >
+                        +
+                      </button>
                     </div>
                     <div className="w-20 text-right shrink-0">
                       <div className="font-bold tabular-nums text-slate-900">{formatINR(netLine)}</div>
@@ -731,9 +834,20 @@ export default function PosPage() {
             </div>
 
             {payMethod === 'split' && (
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <input type="number" value={splitCash} onChange={(e) => setSplitCash(Number(e.target.value))} placeholder="Cash ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
-                <input type="number" value={splitUpi} onChange={(e) => setSplitUpi(Number(e.target.value))} placeholder="UPI ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
+              <div className="space-y-1.5 text-xs">
+                <div className="grid grid-cols-3 gap-2">
+                  <input type="number" min={0} value={splitCash} onChange={(e) => setSplitCash(Number(e.target.value))} placeholder="Cash ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
+                  <input type="number" min={0} value={splitUpi} onChange={(e) => setSplitUpi(Number(e.target.value))} placeholder="UPI ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
+                  <input type="number" min={0} value={splitCard} onChange={(e) => setSplitCard(Number(e.target.value))} placeholder="Card ₹" className="px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+                <div className="flex justify-between px-1 text-[11px] font-semibold">
+                  <span className="text-slate-500">Split Total: {formatINR(splitCash + splitUpi + splitCard)}</span>
+                  <span className={splitCash + splitUpi + splitCard + 0.01 < grandTotal ? 'text-rose-600' : 'text-emerald-700'}>
+                    {splitCash + splitUpi + splitCard + 0.01 < grandTotal
+                      ? `Remaining: ${formatINR(grandTotal - (splitCash + splitUpi + splitCard))}`
+                      : `Change: ${formatINR(Math.max(0, splitCash + splitUpi + splitCard - grandTotal))}`}
+                  </span>
+                </div>
               </div>
             )}
 
@@ -746,10 +860,12 @@ export default function PosPage() {
                 <span>Total Discount (Item + Bill)</span>
                 <span className="tabular-nums">- {formatINR(totalDiscount)}</span>
               </div>
-              <div className="flex items-center justify-between text-sm font-bold text-slate-700">
-                <span>Incl. GST (18% Tax)</span>
-                <span className="tabular-nums">{formatINR(estimatedTax)}</span>
-              </div>
+              {taxEnabled && estimatedTax > 0 && (
+                <div className="flex items-center justify-between text-sm font-bold text-slate-700">
+                  <span>{exclusiveTax > 0 ? 'GST Tax' : 'Incl. GST Tax'}</span>
+                  <span className="tabular-nums">{exclusiveTax > 0 ? `+ ${formatINR(exclusiveTax)}` : formatINR(estimatedTax)}</span>
+                </div>
+              )}
               {deliveryCharge > 0 && (
                 <div className="flex items-center justify-between text-sm font-semibold text-slate-700">
                   <span>Delivery Charge</span>
@@ -861,11 +977,55 @@ export default function PosPage() {
 
       {/* Return Modal */}
       {showReturn && (
-        <form onSubmit={handleReturnSubmit} className="bg-white rounded-2xl border border-slate-200 p-4 max-w-lg space-y-3 no-print">
-          <h3 className="font-display font-bold text-sm">Process Sales Return / Exchange</h3>
-          <input required value={returnOrderId} onChange={(e) => setReturnOrderId(e.target.value)} placeholder="Order UUID" className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
-          <input required value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="Return reason" className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs" />
-          <button type="submit" className="px-4 py-2 rounded-xl bg-brand-orange text-white text-xs font-bold">Submit Return &amp; Restock</button>
+        <form onSubmit={handleReturnSubmit} className="bg-white rounded-2xl border border-slate-200 p-4 max-w-lg space-y-3 no-print text-xs">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display font-bold text-sm">Process Sales Return / Exchange</h3>
+            <button type="button" onClick={() => setShowReturn(false)} className="text-slate-400 hover:text-slate-700"><X className="w-4 h-4" /></button>
+          </div>
+          {dash?.recentBills?.length > 0 && (
+            <select
+              value=""
+              onChange={(e) => {
+                const bill = dash.recentBills.find((b: any) => b.id === e.target.value);
+                if (bill) {
+                  setReturnOrderId(bill.invoice_number || bill.id);
+                  setReturnRefundAmt(Number(bill.total_amount || 0));
+                }
+              }}
+              className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+            >
+              <option value="">Select a recent bill (or enter below)...</option>
+              {dash.recentBills
+                .filter((b: any) => b.status !== 'returned')
+                .map((b: any) => (
+                  <option key={b.id} value={b.id}>
+                    {b.invoice_number} — {b.customer_name || 'Walk-in'} ({formatINR(b.total_amount)})
+                  </option>
+                ))}
+            </select>
+          )}
+          <input required value={returnOrderId} onChange={(e) => setReturnOrderId(e.target.value)} placeholder="Invoice Number (e.g. POS-1001) or Order UUID" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="text-slate-500">Refund Amount (₹)</span>
+              <input required type="number" min={0} step="0.01" value={returnRefundAmt} onChange={(e) => setReturnRefundAmt(Number(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            </label>
+            <label className="block">
+              <span className="text-slate-500">Refund Method</span>
+              <select value={returnMethod} onChange={(e) => setReturnMethod(e.target.value as any)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                <option value="cash">Cash</option>
+                <option value="upi">UPI</option>
+                <option value="debit_card">Card</option>
+                <option value="store_credit">Store Credit</option>
+              </select>
+            </label>
+          </div>
+          <input required value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="Return reason" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+          <label className="flex items-center gap-2 text-slate-700 font-semibold">
+            <input type="checkbox" checked={returnRestock} onChange={(e) => setReturnRestock(e.target.checked)} />
+            Restock returned items back into inventory
+          </label>
+          <button type="submit" className="px-4 py-2 rounded-xl bg-brand-orange text-white font-bold">Submit Return</button>
         </form>
       )}
 
@@ -879,6 +1039,11 @@ export default function PosPage() {
               <div>Ph: {receipt.store?.phone || '+91 73860 90707'}</div>
               <div className="mt-1 font-bold">INVOICE: {receipt.order.invoice_number}</div>
               <div>Date: {new Date(receipt.order.created_at).toLocaleString('en-IN')}</div>
+              {(receipt.order.customer_name || receipt.order.customer_phone) && (
+                <div className="mt-1 text-[11px] text-slate-700">
+                  Customer: {receipt.order.customer_name || 'Walk-in'} {receipt.order.customer_phone ? `(${receipt.order.customer_phone})` : ''}
+                </div>
+              )}
             </div>
             <div className="space-y-1 border-b border-dashed border-slate-300 pb-2">
               {receipt.items?.map((it: any, idx: number) => (
@@ -888,10 +1053,34 @@ export default function PosPage() {
                 </div>
               ))}
             </div>
+            <div className="space-y-1 border-b border-dashed border-slate-300 pb-2 text-[11px]">
+              {Number(receipt.order.subtotal || 0) > 0 && (
+                <div className="flex justify-between"><span>Subtotal</span><span>{formatINR(receipt.order.subtotal)}</span></div>
+              )}
+              {Number(receipt.order.discount_amount || 0) > 0 && (
+                <div className="flex justify-between"><span>Discount</span><span>- {formatINR(receipt.order.discount_amount)}</span></div>
+              )}
+              {Number(receipt.order.tax_amount || 0) > 0 && (
+                <div className="flex justify-between"><span>GST Tax</span><span>{formatINR(receipt.order.tax_amount)}</span></div>
+              )}
+              {Number(receipt.order.shipping_charge || 0) > 0 && (
+                <div className="flex justify-between"><span>Delivery</span><span>{formatINR(receipt.order.shipping_charge)}</span></div>
+              )}
+            </div>
             <div className="flex justify-between font-bold text-sm">
               <span>TOTAL</span>
               <span>{formatINR(receipt.order.total_amount)}</span>
             </div>
+            {receipt.payments?.length > 0 && (
+              <div className="space-y-0.5 text-[11px] text-slate-600 border-t border-dashed border-slate-300 pt-2">
+                {receipt.payments.map((p: any, idx: number) => (
+                  <div key={idx} className="flex justify-between uppercase">
+                    <span>Paid ({String(p.method || '').replace('_', ' ')})</span>
+                    <span>{formatINR(p.amount)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="text-center text-[10px] text-slate-500">Thank you for shopping at Dr. Venky&apos;s Pet Store!</div>
             <div className="flex gap-2 pt-2 no-print">
               <button onClick={() => window.print()} className="flex-1 py-2 rounded-xl bg-brand-ink text-white font-sans font-bold inline-flex items-center justify-center gap-1">

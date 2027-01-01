@@ -270,12 +270,17 @@ export class OrdersController {
     if (!rzpSecret) {
       throw new BadRequestException('Razorpay server secret is not configured; cannot verify payment server-side.');
     }
+    if (!body?.orderId || !body?.razorpayOrderId || !body?.razorpayPaymentId || !body?.razorpaySignature) {
+      throw new BadRequestException('Missing required Razorpay verification fields');
+    }
     const expectedSig = crypto
       .createHmac('sha256', rzpSecret)
       .update(`${body.razorpayOrderId}|${body.razorpayPaymentId}`)
       .digest('hex');
 
-    if (expectedSig !== body.razorpaySignature) {
+    const sigBuf = Buffer.from(body.razorpaySignature, 'utf8');
+    const expBuf = Buffer.from(expectedSig, 'utf8');
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
       throw new BadRequestException('Invalid Razorpay payment signature');
     }
 
@@ -283,6 +288,17 @@ export class OrdersController {
       const oRes = await tx.query(`SELECT * FROM orders WHERE id = $1 FOR UPDATE`, [body.orderId]);
       if (!oRes.rows[0]) throw new NotFoundException('Order not found');
       const order = oRes.rows[0];
+      if (order.payment_status === 'paid') {
+        return { verified: true, orderNumber: order.order_number, alreadyVerified: true };
+      }
+
+      const payRes = await tx.query(
+        `SELECT gateway_order_id FROM order_payments WHERE order_id = $1 AND method = 'razorpay' LIMIT 1`,
+        [order.id],
+      );
+      if (!payRes.rows[0] || payRes.rows[0].gateway_order_id !== body.razorpayOrderId) {
+        throw new BadRequestException('Razorpay order ID does not match this order');
+      }
 
       const items = await tx.query(`SELECT variant_id, quantity FROM order_items WHERE order_id = $1`, [order.id]);
       for (const item of items.rows) {
@@ -319,9 +335,93 @@ export class OrdersController {
     const secret = settingsRes.rows[0]?.razorpay_webhook_secret || process.env.RAZORPAY_WEBHOOK_SECRET;
     if (!secret || !sig) throw new BadRequestException('Missing webhook secret or signature');
     const expected = crypto.createHmac('sha256', secret).update(JSON.stringify(body)).digest('hex');
-    if (expected !== sig) throw new BadRequestException('Invalid webhook signature');
-    this.realtime.emit('payment_verified', { event: body?.event || 'webhook' });
-    return { received: true };
+    const sigBuf = Buffer.from(sig, 'utf8');
+    const expBuf = Buffer.from(expected, 'utf8');
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      throw new BadRequestException('Invalid webhook signature');
+    }
+
+    const eventType = body?.event || 'webhook';
+    const paymentEntity = body?.payload?.payment?.entity;
+    const orderEntity = body?.payload?.order?.entity;
+    const gatewayOrderId = paymentEntity?.order_id || orderEntity?.id;
+    const gatewayPaymentId = paymentEntity?.id || null;
+
+    if (gatewayOrderId && (eventType === 'payment.captured' || eventType === 'order.paid')) {
+      await this.db.transaction(async (tx) => {
+        const payRes = await tx.query(
+          `SELECT order_id FROM order_payments WHERE gateway_order_id = $1 LIMIT 1`,
+          [gatewayOrderId],
+        );
+        const orderId = payRes.rows[0]?.order_id;
+        if (!orderId) return;
+
+        const oRes = await tx.query(`SELECT * FROM orders WHERE id = $1 FOR UPDATE`, [orderId]);
+        const order = oRes.rows[0];
+        if (!order || order.payment_status === 'paid') return;
+
+        const items = await tx.query(`SELECT variant_id, quantity FROM order_items WHERE order_id = $1`, [order.id]);
+        for (const item of items.rows) {
+          await tx.query(`SELECT commit_stock_fefo($1, $2, 'sale_online', 'online_order', $3, NULL, TRUE)`, [
+            item.variant_id,
+            item.quantity,
+            order.order_number,
+          ]);
+        }
+
+        await tx.query(
+          `UPDATE order_payments SET status = 'captured', gateway_payment_id = COALESCE($2, gateway_payment_id), verified_server_side = TRUE
+           WHERE order_id = $1`,
+          [order.id, gatewayPaymentId],
+        );
+        await tx.query(
+          `UPDATE orders SET status = 'confirmed', payment_status = 'paid', updated_at = NOW() WHERE id = $1`,
+          [order.id],
+        );
+        if (order.customer_id) {
+          await tx.query(
+            `UPDATE customers SET lifetime_value = lifetime_value + $2, order_count = order_count + 1, last_order_at = NOW() WHERE id = $1`,
+            [order.customer_id, order.total_amount],
+          );
+        }
+        this.realtime.emit('payment_verified', {
+          event: eventType,
+          orderNumber: order.order_number,
+          totalAmount: order.total_amount,
+        });
+      });
+      return { received: true, event: eventType };
+    }
+
+    if (gatewayOrderId && eventType === 'payment.failed') {
+      await this.db.transaction(async (tx) => {
+        const payRes = await tx.query(
+          `SELECT order_id FROM order_payments WHERE gateway_order_id = $1 LIMIT 1`,
+          [gatewayOrderId],
+        );
+        const orderId = payRes.rows[0]?.order_id;
+        if (!orderId) return;
+
+        const oRes = await tx.query(`SELECT * FROM orders WHERE id = $1 FOR UPDATE`, [orderId]);
+        const order = oRes.rows[0];
+        if (!order || order.payment_status === 'paid') return;
+
+        await tx.query(`SELECT release_order_reservations($1)`, [order.id]);
+        await tx.query(
+          `UPDATE order_payments SET status = 'failed', gateway_payment_id = COALESCE($2, gateway_payment_id) WHERE order_id = $1`,
+          [order.id, gatewayPaymentId],
+        );
+        await tx.query(
+          `UPDATE orders SET payment_status = 'failed', updated_at = NOW() WHERE id = $1`,
+          [order.id],
+        );
+      });
+      this.realtime.emit('payment_failed', { event: eventType, gatewayOrderId });
+      return { received: true, event: eventType };
+    }
+
+    this.realtime.emit('payment_verified', { event: eventType });
+    return { received: true, event: eventType };
   }
 
   @Post(':id/cancel')
@@ -338,12 +438,18 @@ export class OrdersController {
 
       // Restock committed online deductions (e.g. COD / paid orders) idempotently
       const committedRes = await tx.query(
-        `SELECT COUNT(*)::int AS cnt FROM stock_movements WHERE reference_type = 'order' AND reference_id = $1 AND movement_type = 'sale_online'`,
-        [id],
+        `SELECT COUNT(*)::int AS cnt FROM stock_movements
+         WHERE ((reference_type = 'online_order' AND reference_id = $2)
+                OR (reference_type = 'order' AND reference_id = $1))
+           AND movement_type = 'sale_online'`,
+        [id, existing.order_number],
       );
       const alreadyRestockedRes = await tx.query(
-        `SELECT COUNT(*)::int AS cnt FROM stock_movements WHERE reference_type = 'order' AND reference_id = $1 AND movement_type = 'return_restock'`,
-        [id],
+        `SELECT COUNT(*)::int AS cnt FROM stock_movements
+         WHERE ((reference_type = 'online_order' AND reference_id = $2)
+                OR (reference_type = 'order' AND reference_id = $1))
+           AND movement_type = 'return_restock'`,
+        [id, existing.order_number],
       );
 
       let restocked = false;

@@ -2,7 +2,7 @@ import { Global, Injectable, Module, Controller, Sse, MessageEvent } from '@nest
 import { Observable, Subject, map } from 'rxjs';
 
 export interface RetailEvent {
-  type: 'pos_sale' | 'online_order' | 'stock_update' | 'payment_verified';
+  type: 'pos_sale' | 'online_order' | 'stock_update' | 'payment_verified' | 'payment_failed';
   payload: any;
   timestamp: string;
 }

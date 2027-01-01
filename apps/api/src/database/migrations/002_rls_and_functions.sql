@@ -64,17 +64,22 @@ CREATE OR REPLACE FUNCTION commit_stock_fefo(
 ) RETURNS BOOLEAN AS $$
 DECLARE
   v_on_hand INT;
+  v_reserved INT;
   v_remaining INT := p_qty;
   v_batch RECORD;
   v_take INT;
   v_new_balance INT;
 BEGIN
-  SELECT stock_on_hand INTO v_on_hand
+  SELECT stock_on_hand, stock_reserved INTO v_on_hand, v_reserved
   FROM product_variants
   WHERE id = p_variant_id
   FOR UPDATE;
 
   IF v_on_hand IS NULL OR v_on_hand < p_qty THEN
+    RETURN FALSE;
+  END IF;
+
+  IF NOT p_from_reservation AND (v_on_hand - COALESCE(v_reserved, 0)) < p_qty THEN
     RETURN FALSE;
   END IF;
 
