@@ -63,7 +63,7 @@ export class OrdersController {
       pincode?: string;
       couponCode?: string;
       paymentMethod: 'razorpay' | 'cod';
-      items: Array<{ variantId: string; quantity: number }>;
+      items: Array<{ variantId: string; sku?: string; quantity: number }>;
     },
   ) {
     if (!body?.items?.length) throw new BadRequestException('Cart is empty');
@@ -121,14 +121,6 @@ export class OrdersController {
         const qty = Number(item.quantity);
         if (qty <= 0) throw new BadRequestException('Invalid quantity');
 
-        const resOk = await tx.query<{ ok: boolean }>(
-          `SELECT reserve_variant_stock($1, $2, $3, 15) AS ok`,
-          [item.variantId, order.id, qty],
-        );
-        if (!resOk.rows[0]?.ok) {
-          throw new BadRequestException('Insufficient stock for one or more items in your cart');
-        }
-
         const vRes = await tx.query(
           `SELECT v.*, p.id AS p_id, p.name AS product_name, p.is_expiry_tracked,
                   p.active_status AS p_active_status, p.website_visible AS p_website_visible,
@@ -137,13 +129,24 @@ export class OrdersController {
            FROM product_variants v
            JOIN products p ON p.id = v.product_id
            LEFT JOIN tax_rules tr ON tr.id = p.tax_rule_id
-           WHERE v.id = $1`,
-          [item.variantId],
+           WHERE v.id::text = $1 OR ($2 <> '' AND v.sku = $2)
+           ORDER BY CASE WHEN v.id::text = $1 THEN 0 ELSE 1 END
+           LIMIT 1`,
+          [item.variantId, item.sku || ''],
         );
         const v = vRes.rows[0];
         if (!v || !v.p_active_status || !v.p_website_visible || !v.is_active) {
           throw new BadRequestException(`${v?.product_name || 'Item'} is not available for online ordering`);
         }
+
+        const resOk = await tx.query<{ ok: boolean }>(
+          `SELECT reserve_variant_stock($1, $2, $3, 15) AS ok`,
+          [v.id, order.id, qty],
+        );
+        if (!resOk.rows[0]?.ok) {
+          throw new BadRequestException('Insufficient stock for one or more items in your cart');
+        }
+        item.variantId = v.id;
         if (v.is_expiry_tracked) {
           const validBatch = await tx.query<{ qty: string }>(
             `SELECT COALESCE(SUM(available_qty),0)::text AS qty FROM inventory_batches

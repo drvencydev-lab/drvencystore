@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { DatabaseService } from '../../database/database.service';
 import { JwtAuthGuard, Roles, RolesGuard } from '../../common/auth.guard';
@@ -7,6 +7,34 @@ import { JwtAuthGuard, Roles, RolesGuard } from '../../common/auth.guard';
 @Controller('api/v1/crm')
 export class CrmController {
   constructor(private readonly db: DatabaseService) {}
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Get('me')
+  async myProfile(@Req() req: any) {
+    const email = req.user?.email || '';
+    const userId = req.user?.sub || null;
+    const custRes = await this.db.query(
+      `SELECT c.*,
+              COALESCE((SELECT json_agg(pp.* ORDER BY pp.created_at DESC) FROM pet_profiles pp WHERE pp.customer_id = c.id), '[]'::json) AS pets
+       FROM customers c
+       WHERE c.user_id = $1 OR (LOWER(COALESCE(c.email,'')) = LOWER($2) AND $2 <> '')
+       ORDER BY c.order_count DESC, c.created_at DESC
+       LIMIT 1`,
+      [userId, email],
+    );
+    const customer = custRes.rows[0] || null;
+    const orders = customer
+      ? (
+          await this.db.query(
+            `SELECT id, order_number, invoice_number, source, status, payment_status, total_amount, created_at
+             FROM orders WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 20`,
+            [customer.id],
+          )
+        ).rows
+      : [];
+    return { customer, pets: customer?.pets || [], orders };
+  }
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)

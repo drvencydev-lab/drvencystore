@@ -10,6 +10,7 @@ import {
   CreditCard,
   Download,
   FileText,
+  LogOut,
   MessageCircle,
   PauseCircle,
   PlayCircle,
@@ -28,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { API_BASE, apiFetch, FAVICON_MARK_SRC, formatINR } from '@/lib/api';
+import { toast } from 'sonner';
 import { useStore } from '@/lib/store';
 import {
   enqueueOfflineBill,
@@ -57,7 +59,7 @@ const isRxRequired = (val: any): boolean => {
 };
 
 export default function PosPage() {
-  const { session } = useStore();
+  const { session, setSession } = useStore();
   const [dash, setDash] = useState<any>(null);
   const [products, setProducts] = useState<any[]>([]);
   const [search, setSearch] = useState('');
@@ -123,6 +125,8 @@ export default function PosPage() {
 
   const [liveConnected, setLiveConnected] = useState(false);
   const [checkingOut, setCheckingOut] = useState(false);
+  const [holdingBill, setHoldingBill] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'catalog' | 'bill'>('catalog');
   const [rxVerified, setRxVerified] = useState(false);
   const [rxRef, setRxRef] = useState('');
   const [msg, setMsg] = useState<{ text: string; tone: 'info' | 'ok' | 'error' } | null>(null);
@@ -136,6 +140,9 @@ export default function PosPage() {
 
   const showToast = (text: string, tone: 'info' | 'ok' | 'error' = 'info') => {
     setMsg({ text, tone });
+    if (tone === 'error') toast.error(text);
+    else if (tone === 'ok') toast.success(text);
+    else toast.message(text);
   };
 
   const loadPosData = async () => {
@@ -254,13 +261,14 @@ export default function PosPage() {
     return () => clearTimeout(timer);
   }, [customerPhone, customerName, token, selectedCustomer]);
 
-  // Counter Keyboard Shortcuts (F2 Search, F4 Hold, F8 Checkout, F9 Barcode, Esc Close Modal)
+  // Counter Keyboard Shortcuts (F2/Alt+S Search, F4/Alt+H Hold, F8/Alt+P Pay, F9/Alt+B Scan, Esc Close Modal)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'F2') { e.preventDefault(); searchRef.current?.focus(); }
-      if (e.key === 'F4') { e.preventDefault(); holdRef.current(); }
-      if (e.key === 'F8') { e.preventDefault(); checkoutRef.current(); }
-      if (e.key === 'F9') { e.preventDefault(); barcodeRef.current?.focus(); }
+      const k = e.key.toLowerCase();
+      if (e.key === 'F2' || (e.altKey && k === 's')) { e.preventDefault(); searchRef.current?.focus(); }
+      if (e.key === 'F4' || (e.altKey && k === 'h')) { e.preventDefault(); holdRef.current(); }
+      if (e.key === 'F8' || (e.altKey && k === 'p')) { e.preventDefault(); checkoutRef.current(); }
+      if (e.key === 'F9' || (e.altKey && k === 'b')) { e.preventDefault(); barcodeRef.current?.focus(); }
       if (e.key === 'Escape') {
         setShowNewCustomer(false);
         setShowCashMove(false);
@@ -314,6 +322,7 @@ export default function PosPage() {
     setSplitCard(0);
     setRxVerified(false);
     setRxRef('');
+    setMobileTab('catalog');
     if (announce) showToast(announce, 'info');
     setTimeout(() => barcodeRef.current?.focus(), 50);
   };
@@ -409,12 +418,10 @@ export default function PosPage() {
   const cashChangeDue = payMethod === 'cash' && cashTendered > 0 ? Number((cashTendered - amountDueAfterCredit).toFixed(2)) : 0;
   const hasRxItems = cart.some((i) => i.prescriptionCheck);
 
-  const upiUri = useMemo(() => {
-    if (amountDueAfterCredit <= 0 || !upiId.trim()) return '';
-    const pn = encodeURIComponent(dash?.storeSettings?.store_name || "Dr. Venky's Pet Store");
-    const tn = encodeURIComponent(`POS Bill ${customerName || 'Walk-in'}`);
-    return `upi://pay?pa=${encodeURIComponent(upiId.trim())}&pn=${pn}&am=${amountDueAfterCredit.toFixed(2)}&cu=INR&tn=${tn}`;
-  }, [amountDueAfterCredit, upiId, dash?.storeSettings?.store_name, customerName]);
+  const upiUri =
+    amountDueAfterCredit > 0 && upiId.trim()
+      ? `upi://pay?pa=${encodeURIComponent(upiId.trim())}&pn=${encodeURIComponent(dash?.storeSettings?.store_name || "Dr. Venky's Pet Store")}&am=${amountDueAfterCredit.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`POS Bill ${customerName || 'Walk-in'}`)}`
+      : '';
 
   const maxStaffDisc =
     session.user.roles.includes('super_admin') || session.user.roles.includes('business_owner')
@@ -488,37 +495,80 @@ export default function PosPage() {
   };
 
   const handleHoldBill = async () => {
-    if (!cart.length) return;
+    if (!cart.length || holdingBill) {
+      if (!cart.length) showToast('Add at least one item before holding a bill.', 'info');
+      return;
+    }
+    setHoldingBill(true);
     try {
-      await apiFetch('/api/v1/pos/held-bills', {
+      const label = customerName.trim() || customerPhone.trim() || `Hold ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
+      const res = await apiFetch('/api/v1/pos/held-bills', {
         method: 'POST',
         token,
         body: JSON.stringify({
-          label: customerName || customerPhone || `Hold ${new Date().toLocaleTimeString()}`,
+          label,
           shiftId: dash?.activeShift?.id,
           customerId: selectedCustomer?.id || undefined,
-          payload: { cart, customerName, customerPhone, selectedCustomer, billDiscount, deliveryCharge, appliedCoupon },
+          payload: {
+            cart,
+            customerName,
+            customerPhone,
+            selectedCustomer,
+            billDiscount,
+            deliveryCharge,
+            appliedCoupon,
+            grandTotal,
+          },
         }),
       });
-      resetCurrentBill('Bill put on hold.');
+      if (res?.heldBill) {
+        setHeldBills((prev) => [res.heldBill, ...prev.filter((x) => x.id !== res.heldBill.id)]);
+      }
+      resetCurrentBill(`Bill "${label}" put on hold (${cart.length} item${cart.length > 1 ? 's' : ''}).`);
       loadPosData();
     } catch (err: any) {
-      showToast(err.message, 'error');
+      showToast(err.message || 'Unable to hold bill', 'error');
+    } finally {
+      setHoldingBill(false);
     }
   };
 
+  const parseHeldPayload = (raw: any) => {
+    if (!raw) return {};
+    if (typeof raw === 'string') {
+      try { return JSON.parse(raw); } catch { return {}; }
+    }
+    return raw;
+  };
+
   const resumeHeldBill = async (hb: any) => {
-    const p = hb.payload;
-    setCart(p.cart || []);
+    const p = parseHeldPayload(hb.payload);
+    setCart(Array.isArray(p.cart) ? p.cart : []);
     setSelectedCustomer(p.selectedCustomer || null);
     setCustomerName(p.customerName || '');
     setCustomerPhone(p.customerPhone || '');
-    setBillDiscount(p.billDiscount || 0);
-    setDeliveryCharge(p.deliveryCharge || 0);
+    setBillDiscount(Number(p.billDiscount || 0));
+    setDeliveryCharge(Number(p.deliveryCharge || 0));
     setAppliedCoupon(p.appliedCoupon || null);
     setCouponInput(p.appliedCoupon?.code || '');
-    await apiFetch(`/api/v1/pos/held-bills/${hb.id}`, { method: 'DELETE', token });
-    loadPosData();
+    setHeldBills((prev) => prev.filter((x) => x.id !== hb.id));
+    setMobileTab('bill');
+    showToast(`Resumed held bill "${hb.label}".`, 'ok');
+    try {
+      await apiFetch(`/api/v1/pos/held-bills/${hb.id}`, { method: 'DELETE', token });
+      loadPosData();
+    } catch {}
+  };
+
+  const deleteHeldBill = async (hb: any) => {
+    setHeldBills((prev) => prev.filter((x) => x.id !== hb.id));
+    try {
+      await apiFetch(`/api/v1/pos/held-bills/${hb.id}`, { method: 'DELETE', token });
+      showToast(`Removed held bill "${hb.label}".`, 'info');
+    } catch (err: any) {
+      showToast(err.message || 'Could not remove held bill', 'error');
+      loadPosData();
+    }
   };
 
   const handleCheckout = async () => {
@@ -559,7 +609,7 @@ export default function PosPage() {
       customerId: selectedCustomer?.id || undefined,
       customerPhone: customerPhone.trim() || undefined,
       customerName: customerName.trim() || undefined,
-      items: cart.map((c) => ({ variantId: c.variantId, quantity: c.quantity, discountPercent: c.discountPercent })),
+      items: cart.map((c) => ({ variantId: c.variantId, sku: c.sku, quantity: c.quantity, discountPercent: c.discountPercent })),
       discountAmount: billDiscount,
       couponCode: appliedCoupon?.code || undefined,
       deliveryCharge,
@@ -775,93 +825,129 @@ export default function PosPage() {
     return tokens.every((t) => haystack.includes(t));
   });
 
+  const totalCartUnits = cart.reduce((s, i) => s + i.quantity, 0);
+
   return (
-    <div className="min-h-screen bg-slate-100 p-3 md:p-5 space-y-3">
+    <div className="min-h-screen bg-slate-100 p-2.5 sm:p-4 lg:p-5 pb-24 lg:pb-5 space-y-3 overflow-x-hidden">
       {/* Top POS Dashboard Strip */}
-      <div className="bg-brand-ink text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 no-print">
-        <div className="flex items-center gap-3">
-          <img src={FAVICON_MARK_SRC} alt="" className="w-9 h-9 rounded-xl bg-white p-0.5" />
-          <div>
-            <div className="font-display font-bold text-base flex items-center gap-2 flex-wrap">
-              Dr. Venky&apos;s Retail POS
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
-                  !isOnline
-                    ? 'bg-rose-500/20 text-rose-300'
-                    : liveConnected
-                      ? 'bg-emerald-500/20 text-emerald-300'
-                      : 'bg-amber-500/20 text-amber-300'
-                }`}
-              >
-                {!isOnline ? <CloudOff className="w-3 h-3" /> : <Wifi className="w-3 h-3" />}
-                {!isOnline ? 'Offline Mode' : liveConnected ? 'Live Sync' : 'Connecting'}
-              </span>
-              {offlineQueue.length > 0 && (
-                <button
-                  type="button"
-                  onClick={syncOfflineQueue}
-                  disabled={syncingQueue || !isOnline}
-                  className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-extrabold hover:bg-amber-400 disabled:opacity-50"
+      <div className="bg-brand-ink text-white rounded-2xl p-3 sm:p-4 space-y-2.5 no-print">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img src={FAVICON_MARK_SRC} alt="Dr. Venky's Pet Store" className="h-8 sm:h-9 w-auto object-contain rounded-xl bg-white px-1.5 py-0.5 shrink-0" />
+            <div className="min-w-0">
+              <div className="font-display font-bold text-sm sm:text-base flex items-center gap-2 flex-wrap">
+                <span className="truncate">Dr. Venky&apos;s POS</span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
+                    !isOnline
+                      ? 'bg-rose-500/20 text-rose-300'
+                      : liveConnected
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-amber-500/20 text-amber-300'
+                  }`}
                 >
-                  {syncingQueue ? 'Syncing...' : `Sync ${offlineQueue.length} Queued`}
+                  {!isOnline ? <CloudOff className="w-3 h-3" /> : <Wifi className="w-3 h-3" />}
+                  {!isOnline ? 'Offline' : liveConnected ? 'Live' : 'Sync...'}
+                </span>
+                {offlineQueue.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={syncOfflineQueue}
+                    disabled={syncingQueue || !isOnline}
+                    className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-extrabold hover:bg-amber-400 disabled:opacity-50"
+                  >
+                    {syncingQueue ? 'Syncing...' : `Sync ${offlineQueue.length}`}
+                  </button>
+                )}
+              </div>
+              <div className="text-[11px] text-slate-300 truncate">
+                {dash?.currentCashier || session.user.fullName} •{' '}
+                {dash?.activeShift
+                  ? `Shift Open (${formatINR(dash.activeShift.expected_cash)})`
+                  : 'No Shift'}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            {!dash?.activeShift ? (
+              <button onClick={() => setShiftModal('open')} className="px-3 py-2 rounded-xl bg-brand-green font-bold whitespace-nowrap">Open Shift</button>
+            ) : (
+              <>
+                <button onClick={() => openShiftReport()} className="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 font-semibold inline-flex items-center gap-1 whitespace-nowrap">
+                  <FileText className="w-3.5 h-3.5" /> <span className="hidden sm:inline">X/Z</span> Report
                 </button>
-              )}
-            </div>
-            <div className="text-[11px] text-slate-300">
-              Cashier: {dash?.currentCashier || session.user.fullName} •{' '}
-              {dash?.activeShift
-                ? `Shift Open (Expected Cash: ${formatINR(dash.activeShift.expected_cash)})`
-                : 'No Active Shift'}
-            </div>
+                <button onClick={() => setShowCashMove(!showCashMove)} className="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 font-semibold whitespace-nowrap">
+                  Cash In/Out
+                </button>
+                <button onClick={() => { setShiftCash(Number(dash.activeShift.expected_cash)); setShiftModal('close'); }} className="px-3 py-2 rounded-xl bg-brand-orange font-bold whitespace-nowrap">
+                  Close Shift
+                </button>
+              </>
+            )}
+            <button onClick={() => setShowReturn(!showReturn)} className="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 inline-flex items-center gap-1 whitespace-nowrap">
+              <RotateCcw className="w-3.5 h-3.5" /> Return
+            </button>
+            {!isStandalone && (
+              <button onClick={handleInstallPosPwa} className="hidden md:inline-flex px-3 py-2 rounded-xl bg-brand-blue hover:bg-brand-blue-dark font-bold items-center gap-1.5 whitespace-nowrap">
+                <Download className="w-3.5 h-3.5" /> Install POS
+              </button>
+            )}
+            <button onClick={loadPosData} className="p-2 rounded-xl bg-white/10 hover:bg-white/20 shrink-0" title="Refresh"><RefreshCw className="w-4 h-4" /></button>
+            <button onClick={() => setSession(null)} className="p-2 rounded-xl bg-white/10 hover:bg-rose-500/30 text-slate-200 hover:text-rose-200 shrink-0" title="Sign Out"><LogOut className="w-4 h-4" /></button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="px-3 py-1.5 rounded-xl bg-white/10">Today: <strong>{formatINR(dash?.kpis?.todays_sales)}</strong></div>
-          <div className="px-3 py-1.5 rounded-xl bg-white/10">Bills: <strong>{dash?.kpis?.total_transactions || 0}</strong></div>
-          <div className="px-3 py-1.5 rounded-xl bg-white/10">Cash: <strong>{formatINR(dash?.collections?.cash)}</strong></div>
-          <div className="px-3 py-1.5 rounded-xl bg-white/10">UPI: <strong>{formatINR(dash?.collections?.upi)}</strong></div>
-          <div className="px-3 py-1.5 rounded-xl bg-white/10">Card: <strong>{formatINR(dash?.collections?.card)}</strong></div>
-
-          {!dash?.activeShift ? (
-            <button onClick={() => setShiftModal('open')} className="px-3.5 py-2 rounded-xl bg-brand-green font-bold">Open Shift</button>
-          ) : (
-            <>
-              <button onClick={() => openShiftReport()} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 font-semibold inline-flex items-center gap-1">
-                <FileText className="w-3.5 h-3.5" /> X/Z Report
-              </button>
-              <button onClick={() => setShowCashMove(!showCashMove)} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 font-semibold">
-                Cash In/Out
-              </button>
-              <button onClick={() => { setShiftCash(Number(dash.activeShift.expected_cash)); setShiftModal('close'); }} className="px-3.5 py-2 rounded-xl bg-brand-orange font-bold">
-                Close Shift
-              </button>
-            </>
-          )}
-          <button onClick={() => setShowReturn(!showReturn)} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 inline-flex items-center gap-1">
-            <RotateCcw className="w-3.5 h-3.5" /> Return
-          </button>
-          {!isStandalone && (
-            <button onClick={handleInstallPosPwa} className="px-3 py-2 rounded-xl bg-brand-blue hover:bg-brand-blue-dark font-bold inline-flex items-center gap-1.5">
-              <Download className="w-3.5 h-3.5" /> Install POS
-            </button>
-          )}
-          <button onClick={loadPosData} className="p-2 rounded-xl bg-white/10 hover:bg-white/20" title="Refresh"><RefreshCw className="w-4 h-4" /></button>
+        {/* Scrollable KPI Strip */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar text-[11px] pt-1 border-t border-white/10">
+          <div className="px-2.5 py-1 rounded-lg bg-white/10 whitespace-nowrap">Today: <strong>{formatINR(dash?.kpis?.todays_sales)}</strong></div>
+          <div className="px-2.5 py-1 rounded-lg bg-white/10 whitespace-nowrap">Bills: <strong>{dash?.kpis?.total_transactions || 0}</strong></div>
+          <div className="px-2.5 py-1 rounded-lg bg-white/10 whitespace-nowrap">Cash: <strong>{formatINR(dash?.collections?.cash)}</strong></div>
+          <div className="px-2.5 py-1 rounded-lg bg-white/10 whitespace-nowrap">UPI: <strong>{formatINR(dash?.collections?.upi)}</strong></div>
+          <div className="px-2.5 py-1 rounded-lg bg-white/10 whitespace-nowrap">Card: <strong>{formatINR(dash?.collections?.card)}</strong></div>
         </div>
       </div>
 
-      {/* Keyboard Shortcuts & Feedback Bar */}
+      {/* Dedicated Mobile & Tablet Touch Mode Switcher (< lg) */}
+      <div className="lg:hidden sticky top-2 z-30 bg-white/95 backdrop-blur rounded-2xl border border-slate-200 p-1.5 grid grid-cols-2 gap-1.5 shadow-sm no-print">
+        <button
+          type="button"
+          onClick={() => setMobileTab('catalog')}
+          className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+            mobileTab === 'catalog' ? 'bg-brand-ink text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Search className="w-3.5 h-3.5" /> Catalog ({filteredProducts.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileTab('bill')}
+          className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+            mobileTab === 'bill' ? 'bg-brand-green text-white shadow-xs' : 'text-slate-700 bg-emerald-50 hover:bg-emerald-100'
+          }`}
+        >
+          <ShoppingBag className="w-3.5 h-3.5" />
+          Bill ({totalCartUnits}) • {formatINR(amountDueAfterCredit)}
+          {heldBills.length > 0 && (
+            <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px]">
+              {heldBills.length}H
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* Keyboard Shortcuts (Desktop Only) & Feedback Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 px-1 no-print">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F2 Search</span>
-          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F4 Hold</span>
-          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F8 Pay</span>
-          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F9 Scan</span>
+        <div className="hidden lg:flex flex-wrap items-center gap-2">
+          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F2 / Alt+S Search</span>
+          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F4 / Alt+H Hold</span>
+          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F8 / Alt+P Pay</span>
+          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F9 / Alt+B Scan</span>
           <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">Esc Close</span>
         </div>
         {msg && (
           <div
-            className={`px-3 py-1 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 w-full lg:w-auto ${
               msg.tone === 'error'
                 ? 'bg-rose-50 border-rose-300 text-rose-800'
                 : msg.tone === 'ok'
@@ -878,7 +964,7 @@ export default function PosPage() {
       {/* Main Counter Grid */}
       <div className="grid lg:grid-cols-12 gap-4 no-print">
         {/* Left: Barcode + Instant Search + Category Filters + Product Grid */}
-        <div className="lg:col-span-6 space-y-3">
+        <div className={`lg:col-span-6 min-w-0 space-y-3 ${mobileTab === 'bill' ? 'hidden lg:block' : 'block'}`}>
           <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-2.5">
             <div className="grid sm:grid-cols-2 gap-2.5">
               <form onSubmit={handleBarcodeScan} className="relative">
@@ -909,13 +995,13 @@ export default function PosPage() {
             </div>
 
             {/* Category / Quick Filter Pills */}
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {categoryFilters.map(([key, label]) => (
                 <button
                   key={key}
                   type="button"
                   onClick={() => setActiveFilter(key)}
-                  className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition ${
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition ${
                     activeFilter === key
                       ? 'bg-brand-ink text-white'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -927,7 +1013,7 @@ export default function PosPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[60vh] overflow-y-auto pr-1">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-2 gap-2.5 lg:max-h-[60vh] lg:overflow-y-auto pr-0.5">
             {filteredProducts.map((p) => {
               const variants = p.variants || [];
               if (!variants.length) return null;
@@ -1043,7 +1129,7 @@ export default function PosPage() {
         </div>
 
         {/* Right: Smooth Counter Billing Panel */}
-        <div className="lg:col-span-6 bg-white rounded-3xl border-2 border-slate-200 p-5 flex flex-col justify-between space-y-4 shadow-sm">
+        <div className={`lg:col-span-6 min-w-0 bg-white rounded-3xl border-2 border-slate-200 p-4 flex flex-col justify-between space-y-3 shadow-sm ${mobileTab === 'catalog' ? 'hidden lg:flex' : 'flex'}`}>
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <h2 className="font-display font-extrabold text-lg text-slate-900 flex items-center gap-2">
@@ -1053,10 +1139,10 @@ export default function PosPage() {
                 <button
                   type="button"
                   onClick={handleHoldBill}
-                  disabled={!cart.length}
+                  disabled={!cart.length || holdingBill}
                   className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 disabled:opacity-40 text-amber-800 text-xs font-bold inline-flex items-center gap-1"
                 >
-                  <PauseCircle className="w-3.5 h-3.5" /> Hold (F4)
+                  <PauseCircle className="w-3.5 h-3.5" /> {holdingBill ? 'Holding...' : 'Hold (Alt+H)'}
                 </button>
                 <button
                   type="button"
@@ -1069,6 +1155,42 @@ export default function PosPage() {
                 </button>
               </div>
             </div>
+
+            {/* Active Held Bills Banner right in Billing Panel */}
+            {heldBills.length > 0 && (
+              <div className="rounded-2xl bg-amber-50 border border-amber-200 p-2.5 space-y-1.5">
+                <div className="text-[11px] font-extrabold text-amber-900 uppercase tracking-wide">
+                  Held Bills ({heldBills.length}) — Click to Resume
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {heldBills.map((hb) => {
+                    const p = parseHeldPayload(hb.payload);
+                    const count = Array.isArray(p.cart) ? p.cart.reduce((s: number, it: any) => s + Number(it.quantity || 1), 0) : 0;
+                    return (
+                      <div key={hb.id} className="inline-flex items-center rounded-xl bg-white border border-amber-300 overflow-hidden shadow-xs">
+                        <button
+                          type="button"
+                          onClick={() => resumeHeldBill(hb)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-amber-950 hover:bg-amber-100 transition"
+                        >
+                          <PlayCircle className="w-3.5 h-3.5 text-amber-600" />
+                          <span>{hb.label}</span>
+                          {count > 0 && <span className="text-[10px] text-amber-700 font-semibold">({count})</span>}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteHeldBill(hb)}
+                          title="Delete held bill"
+                          className="px-1.5 py-1.5 text-amber-500 hover:text-rose-600 hover:bg-rose-50 border-l border-amber-200"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* CRM Customer Lookup + Unlink + Store Credit */}
             <div className="relative space-y-2">
@@ -1099,18 +1221,18 @@ export default function PosPage() {
                   </button>
                 </div>
               ) : (
-                <div className="flex gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-[1fr_1fr_auto] gap-2">
                   <input
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
                     placeholder="Phone / Search CRM"
-                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:border-brand-green focus:outline-none"
+                    className="min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:border-brand-green focus:outline-none"
                   />
                   <input
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
                     placeholder="Walk-in Customer Name"
-                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:border-brand-green focus:outline-none"
+                    className="min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:border-brand-green focus:outline-none"
                   />
                   <button
                     type="button"
@@ -1119,9 +1241,9 @@ export default function PosPage() {
                       setNewCustName(customerName);
                       setShowNewCustomer(true);
                     }}
-                    className="px-3 py-2 rounded-xl bg-brand-blue hover:bg-brand-blue-dark text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                    className="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl bg-brand-blue hover:bg-brand-blue-dark text-white text-xs font-bold inline-flex items-center justify-center gap-1 shrink-0"
                   >
-                    <UserPlus className="w-3.5 h-3.5" /> New
+                    <UserPlus className="w-3.5 h-3.5" /> New Customer
                   </button>
                 </div>
               )}
@@ -1179,7 +1301,7 @@ export default function PosPage() {
             )}
 
             {/* Cart Lines */}
-            <div className="space-y-2 max-h-56 overflow-y-auto divide-y divide-slate-100">
+            <div className="space-y-1.5 max-h-40 overflow-y-auto divide-y divide-slate-100">
               {cart.map((item) => {
                 const rawLine = item.unitPrice * item.quantity;
                 const netLine = rawLine * (1 - item.discountPercent / 100);
@@ -1296,12 +1418,12 @@ export default function PosPage() {
 
             {/* Dynamic UPI QR Code */}
             {payMethod === 'upi' && amountDueAfterCredit > 0 && (
-              <div className="rounded-2xl border border-blue-200 bg-blue-50/50 p-3 flex items-center gap-3 text-xs">
+              <div className="rounded-2xl border border-blue-200 bg-blue-50/50 p-2.5 flex items-center gap-3 text-xs">
                 {upiUri && (
                   <img
                     src={`https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=${encodeURIComponent(upiUri)}`}
                     alt="UPI QR"
-                    className="w-24 h-24 rounded-xl bg-white p-1 border border-slate-200 shrink-0"
+                    className="w-16 h-16 rounded-xl bg-white p-1 border border-slate-200 shrink-0"
                   />
                 )}
                 <div className="space-y-1 flex-1 min-w-0">
@@ -1351,7 +1473,7 @@ export default function PosPage() {
                         onClick={() => setCashTendered(Number(amt.toFixed(2)))}
                         className="px-2.5 py-1 rounded-lg bg-white border border-emerald-300 text-emerald-800 font-bold text-[11px] hover:bg-emerald-100"
                       >
-                        {i === 0 ? 'Exact' : `₹${amt}`}
+                        {i === 0 ? 'Exact' : formatINR(amt)}
                       </button>
                     ))}
                   </div>
@@ -1394,7 +1516,7 @@ export default function PosPage() {
             )}
 
             {/* Totals Summary */}
-            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-2">
+            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3 space-y-1.5">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Gross Subtotal</span>
                 <span className="tabular-nums">{formatINR(grossSubtotal)}</span>
@@ -1446,6 +1568,23 @@ export default function PosPage() {
           </div>
         </div>
       </div>
+
+      {/* Sticky Floating Touch Pay Bar on Mobile & Tablet */}
+      {mobileTab === 'catalog' && cart.length > 0 && (
+        <div className="fixed bottom-3 inset-x-3 z-40 lg:hidden no-print">
+          <button
+            type="button"
+            onClick={() => setMobileTab('bill')}
+            className="w-full py-3.5 px-4 rounded-2xl bg-brand-green hover:bg-brand-green-dark text-white shadow-2xl flex items-center justify-between font-bold text-sm"
+          >
+            <span className="inline-flex items-center gap-2">
+              <ShoppingBag className="w-4 h-4" />
+              {totalCartUnits} item{totalCartUnits > 1 ? 's' : ''} • {formatINR(amountDueAfterCredit)}
+            </span>
+            <span className="px-3 py-1 rounded-xl bg-white/20 text-xs font-extrabold">View Bill &amp; Pay →</span>
+          </button>
+        </div>
+      )}
 
       {/* Add New Customer CRM Modal */}
       {showNewCustomer && (

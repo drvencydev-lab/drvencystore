@@ -299,7 +299,7 @@ export class PosController {
       customerId?: string;
       customerPhone?: string;
       customerName?: string;
-      items: Array<{ variantId: string; quantity: number; discountPercent?: number }>;
+      items: Array<{ variantId: string; sku?: string; quantity: number; discountPercent?: number }>;
       discountAmount?: number;
       couponCode?: string;
       deliveryCharge?: number;
@@ -367,8 +367,11 @@ export class PosController {
            FROM product_variants v
            JOIN products p ON p.id = v.product_id
            LEFT JOIN tax_rules tr ON tr.id = p.tax_rule_id
-           WHERE v.id = $1 FOR UPDATE OF v`,
-          [item.variantId],
+           WHERE v.id::text = $1 OR ($2 <> '' AND v.sku = $2)
+           ORDER BY CASE WHEN v.id::text = $1 THEN 0 ELSE 1 END
+           LIMIT 1
+           FOR UPDATE OF v`,
+          [item.variantId, item.sku || ''],
         );
         const v = vRes.rows[0];
         if (!v) throw new BadRequestException(`Variant ${item.variantId} not found`);

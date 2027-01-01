@@ -680,7 +680,7 @@ export class CatalogController {
         const vMrp = Number(v.mrp ?? v.sellingPrice ?? mrp);
         const vWeb = Number(v.websitePrice ?? v.salePrice ?? vMrp);
         const vPos = Number(v.posPrice ?? vWeb);
-        await tx.query(
+        const varRes = await tx.query<{ id: string }>(
           `INSERT INTO product_variants (
             product_id, parent_product_id, sku, barcode, variant_name, size_label, flavour_label,
             pack_size_value, pack_unit, weight_grams, purchase_price, selling_price, sale_price,
@@ -697,7 +697,7 @@ export class CatalogController {
             $23,$24,$25,
             $26,$27,$28,
             $29,$30,$31,$32
-          )`,
+          ) RETURNING id`,
           [
             product.id,
             parentProductId,
@@ -733,6 +733,16 @@ export class CatalogController {
             activeStatus,
           ],
         );
+
+        const openingQty = Number(v.stockOnHand || 0);
+        if (openingQty > 0 && varRes.rows[0]?.id) {
+          await tx.query(
+            `INSERT INTO inventory_batches (variant_id, batch_number, expiry_date, initial_qty, available_qty, purchase_price, status)
+             VALUES ($1, $2, NULL, $3, $3, $4, 'active')
+             ON CONFLICT (variant_id, batch_number) DO NOTHING`,
+            [varRes.rows[0].id, `OPEN-${String(v.sku).trim()}`, openingQty, Number(v.purchasePrice || 0)],
+          );
+        }
       }
 
       await tx.query(

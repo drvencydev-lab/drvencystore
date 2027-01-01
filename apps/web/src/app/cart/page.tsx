@@ -30,7 +30,7 @@ export default function CartPage() {
           deliveryType: 'delivery',
           pincode: '500091',
           paymentMethod: 'cod',
-          items: cart.map((c) => ({ variantId: c.variantId, quantity: c.quantity })),
+          items: cart.map((c) => ({ variantId: c.variantId, sku: c.sku, quantity: c.quantity })),
         }),
       });
       const lines = cart.map((c) => `• ${c.name} (${c.variantName}) x${c.quantity} = ${formatINR(c.price * c.quantity)}`).join('\n');

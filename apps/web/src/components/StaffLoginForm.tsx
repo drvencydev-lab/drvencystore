@@ -37,10 +37,13 @@ export function StaffLoginForm({ title, subtitle }: StaffLoginFormProps) {
   };
 
   return (
-    <div className="max-w-md mx-auto px-4 py-16">
-      <div className="bg-white rounded-3xl border border-slate-200 p-8 space-y-5 shadow-sm">
-        <div className="text-center space-y-2">
-          <img src={FAVICON_MARK_SRC} alt="Dr. Venky's Pet Store" className="w-14 h-14 mx-auto rounded-2xl" />
+    <div className="min-h-screen bg-slate-950 flex items-center justify-center px-4 py-12">
+      <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 p-8 space-y-5 shadow-2xl">
+        <div className="text-center space-y-2.5">
+          <img src={FAVICON_MARK_SRC} alt="Dr. Venky's Pet Store" className="h-14 w-auto max-w-[180px] object-contain mx-auto" />
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold uppercase tracking-wider">
+            <Lock className="w-3 h-3 text-brand-green" /> Restricted Staff Portal
+          </div>
           <h1 className="font-display text-2xl font-extrabold text-slate-900">{title}</h1>
           <p className="text-xs text-slate-500">{subtitle}</p>
         </div>

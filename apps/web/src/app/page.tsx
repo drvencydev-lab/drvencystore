@@ -194,10 +194,10 @@ export default function HomePage() {
           <PawPrint className="w-56 h-56 text-brand-orange/[0.05] absolute bottom-2 left-1/3 rotate-12 pointer-events-none" />
 
           <div className="relative grid lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-7 space-y-6">
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-emerald-200 text-xs font-semibold text-brand-green-dark shadow-sm">
-                <ShieldCheck className="w-4 h-4 text-brand-orange" />
-                Veterinary-Curated • Dr. Venky&apos;s Animal Hospital, Hyderabad
+            <div className="lg:col-span-7 min-w-0 space-y-5 sm:space-y-6">
+              <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-2xl sm:rounded-full bg-white border border-emerald-200 text-[11px] sm:text-xs font-semibold text-brand-green-dark shadow-sm max-w-full">
+                <ShieldCheck className="w-4 h-4 text-brand-orange shrink-0" />
+                <span>Veterinary-Curated • Dr. Venky&apos;s Animal Hospital, Hyderabad</span>
               </div>
 
               <h1 className="font-display text-3xl sm:text-5xl lg:text-[52px] font-extrabold tracking-tight leading-[1.08] text-slate-900">
@@ -225,8 +225,8 @@ export default function HomePage() {
               </div>
 
               {/* Social proof avatar stack + 4.9/5 */}
-              <div className="flex items-center gap-3.5 pt-2">
-                <div className="flex -space-x-2.5">
+              <div className="flex items-center gap-3 pt-2 min-w-0">
+                <div className="flex -space-x-2.5 shrink-0">
                   {['PS', 'KR', 'AR', 'MK'].map((initials, i) => (
                     <div
                       key={initials}
@@ -238,18 +238,18 @@ export default function HomePage() {
                     </div>
                   ))}
                 </div>
-                <div className="text-xs">
+                <div className="text-xs min-w-0">
                   <div className="flex items-center gap-1 font-bold text-slate-900">
-                    <Star className="w-3.5 h-3.5 fill-brand-orange text-brand-orange" /> Rated 4.9/5
+                    <Star className="w-3.5 h-3.5 fill-brand-orange text-brand-orange shrink-0" /> Rated 4.9/5
                   </div>
-                  <div className="text-slate-500">Loved by 12,000+ Hyderabad Pet Parents</div>
+                  <div className="text-slate-500 leading-snug">Loved by 12,000+ Hyderabad Pet Parents</div>
                 </div>
               </div>
             </div>
 
             {/* Right Editorial Interactive Hero Carousel */}
             <div
-              className="lg:col-span-5 relative flex items-center justify-center"
+              className="lg:col-span-5 min-w-0 relative flex items-center justify-center"
               onMouseEnter={() => setHeroPaused(true)}
               onMouseLeave={() => setHeroPaused(false)}
             >

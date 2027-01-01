@@ -118,7 +118,7 @@ export default function CheckoutPage() {
           couponCode: couponCode.trim() || undefined,
           paymentMethod,
           shippingAddress: { line1: address, city, state, pincode },
-          items: cart.map((c) => ({ variantId: c.variantId, quantity: c.quantity })),
+          items: cart.map((c) => ({ variantId: c.variantId, sku: c.sku, quantity: c.quantity })),
         }),
       });
       setResult(res);

@@ -6,13 +6,19 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Download,
   FileSpreadsheet,
   Link2,
   PackagePlus,
+  Pencil,
+  Plus,
+  Search,
   ShieldCheck,
   Upload,
+  X,
 } from 'lucide-react';
-import { API_BASE, apiFetch, formatINR } from '@/lib/api';
+import { toast } from 'sonner';
+import { API_BASE, apiFetch, FAVICON_MARK_SRC, formatINR } from '@/lib/api';
 
 interface AdminProductMasterPanelProps {
   token: string;
@@ -20,6 +26,8 @@ interface AdminProductMasterPanelProps {
   suppliers: any[];
   onRefresh: () => void;
   onStatus: (msg: string) => void;
+  initialShowAdd?: boolean;
+  initialSubView?: 'master' | 'import' | 'supplier_links';
 }
 
 const HEALTH_CONDITIONS = [
@@ -45,12 +53,83 @@ export function AdminProductMasterPanel({
   suppliers,
   onRefresh,
   onStatus,
+  initialShowAdd = false,
+  initialSubView = 'master',
 }: AdminProductMasterPanelProps) {
   const [taxonomy, setTaxonomy] = useState<any>(null);
+  const [showAddForm, setShowAddForm] = useState(initialShowAdd);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [subView, setSubView] = useState<'master' | 'import' | 'supplier_links'>('master');
+  const [subView, setSubView] = useState<'master' | 'import' | 'supplier_links'>(initialSubView);
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [channelFilter, setChannelFilter] = useState<'all' | 'web' | 'pos' | 'unverified' | 'low_stock'>('all');
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState('');
+  const [editingProd, setEditingProd] = useState<any>(null);
+  const [editSaving, setEditSaving] = useState(false);
+
+  const openEditDrawer = (p: any) => {
+    setEditingProd({
+      id: p.id,
+      sku: p.sku,
+      name: p.name || '',
+      barcode: p.barcode || '',
+      mrp: Number(p.mrp ?? p.selling_price ?? 0),
+      posPrice: Number(p.pos_price ?? p.sale_price ?? p.selling_price ?? 0),
+      websitePrice: Number(p.website_price ?? p.sale_price ?? p.selling_price ?? 0),
+      gstRate: p.gst_rate ?? '',
+      prescriptionCheck: p.prescription_check || 'Not Required',
+      imageUrl: (Array.isArray(p.images) && p.images[0]) || '',
+      productVerified: Boolean(p.product_verified),
+      websiteVisible: Boolean(p.website_visible),
+      posVisible: Boolean(p.pos_visible),
+      activeStatus: Boolean(p.active_status),
+    });
+  };
+
+  const handleSaveEditDrawer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProd) return;
+    setEditSaving(true);
+    try {
+      await apiFetch(`/api/v1/catalog/products/${editingProd.id}`, {
+        method: 'PATCH',
+        token,
+        body: JSON.stringify({
+          name: editingProd.name.trim(),
+          barcode: editingProd.barcode.trim() || undefined,
+          mrp: Number(editingProd.mrp),
+          posPrice: Number(editingProd.posPrice),
+          websitePrice: Number(editingProd.websitePrice),
+          gstRate: editingProd.gstRate === '' ? undefined : Number(editingProd.gstRate),
+          prescriptionCheck: editingProd.prescriptionCheck,
+          images: editingProd.imageUrl.trim() ? [editingProd.imageUrl.trim()] : undefined,
+          productVerified: editingProd.productVerified,
+          websiteVisible: editingProd.websiteVisible,
+          posVisible: editingProd.posVisible,
+          activeStatus: editingProd.activeStatus,
+        }),
+      });
+      toast.success(`Updated ${editingProd.name}`);
+      onStatus(`Updated ${editingProd.sku} (${editingProd.name}).`);
+      setEditingProd(null);
+      onRefresh();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update product');
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  useEffect(() => {
+    if (initialShowAdd) {
+      setSubView('master');
+      setShowAddForm(true);
+    }
+  }, [initialShowAdd]);
+
+  useEffect(() => {
+    if (initialSubView) setSubView(initialSubView);
+  }, [initialSubView]);
 
   // 45-field product master form state
   const [sku, setSku] = useState('');
@@ -257,6 +336,68 @@ export function AdminProductMasterPanel({
     });
   };
 
+  const downloadSampleTemplate = () => {
+    const header =
+      'SKU,Parent Product ID,Barcode / GTIN,Product Name,Brand,Primary Category,Subcategory,Sub-subcategory,MRP (INR),POS Price (INR),Website Price (INR),Product Verified,Website Visible,POS Visible';
+    const sample =
+      'DV-SAMPLE-001,DV-SAMPLE,8901234000999,Royal Canin Adult Dog Food 1kg,Royal Canin,DOG,DOG-FOOD,DOG-FOOD-001,950,899,899,TRUE,FALSE,TRUE';
+    const blob = new Blob([`${header}\n${sample}\n`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'drvenky-product-template.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+    onStatus('Downloaded sample CSV template (drvenky-product-template.csv).');
+  };
+
+  const handleCsvFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setCsvText(text);
+    const rows = parseCsvRows(text);
+    if (!rows.length) {
+      onStatus('Uploaded file has no valid CSV rows.');
+      return;
+    }
+    try {
+      const res = await apiFetch('/api/v1/catalog/import/preview', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ rows }),
+      });
+      setImportPreview(res);
+      onStatus(`Loaded ${file.name} — ${res.validCount} valid, ${res.rejectCount} rejected.`);
+    } catch (err: any) {
+      onStatus(err.message);
+    }
+  };
+
+  const filteredCatalog = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    return products.filter((p) => {
+      const totalStock = (p.variants || []).reduce((s: number, v: any) => s + Number(v.stock_on_hand || 0), 0);
+      if (channelFilter === 'web' && !p.website_visible) return false;
+      if (channelFilter === 'pos' && !p.pos_visible) return false;
+      if (channelFilter === 'unverified' && p.product_verified) return false;
+      if (channelFilter === 'low_stock' && totalStock > 5) return false;
+      if (!q) return true;
+      const hay = [
+        p.sku,
+        p.barcode,
+        p.name,
+        p.brand_name,
+        p.category_name,
+        p.primary_leaf_id,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [products, catalogSearch, channelFilter]);
+
   const handlePreviewImport = async () => {
     const rows = parseCsvRows(csvText);
     if (!rows.length) return onStatus('Paste CSV headers + at least one data row first.');
@@ -318,48 +459,75 @@ export function AdminProductMasterPanel({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Sub-navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
+    <div className="space-y-5">
+      {/* Corporate Action Toolbar */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+        <div className="inline-flex rounded-xl bg-slate-100 p-1 gap-1">
           {[
-            ['master', 'Product Master (45-Field)'],
-            ['import', 'Governed CSV / Excel Import'],
+            ['master', `Catalog (${products.length})`],
+            ['import', 'Bulk CSV Import'],
             ['supplier_links', 'Supplier SKU Links'],
           ].map(([key, lbl]) => (
             <button
               key={key}
               type="button"
               onClick={() => setSubView(key as any)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold border transition ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition ${
                 subView === key
-                  ? 'bg-brand-green text-white border-brand-green'
-                  : 'bg-white text-slate-700 border-slate-200 hover:border-brand-green'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {lbl}
             </button>
           ))}
         </div>
-        <a
-          href={`${API_BASE}/api/v1/catalog/export/csv`}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-blue-soft text-brand-blue text-xs font-bold"
-        >
-          <FileSpreadsheet className="w-4 h-4" /> Export 28-Column Master CSV
-        </a>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={downloadSampleTemplate}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:border-slate-300 text-slate-700 text-xs font-bold transition"
+          >
+            <Download className="w-3.5 h-3.5" /> Template CSV
+          </button>
+          <a
+            href={`${API_BASE}/api/v1/catalog/export/csv`}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-50 border border-sky-200 hover:bg-sky-100 text-brand-blue text-xs font-bold transition"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" /> Export All CSV
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              setSubView('master');
+              setShowAddForm((v) => !v);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-green hover:bg-brand-green-dark text-white text-xs font-bold shadow-sm transition"
+          >
+            {showAddForm && subView === 'master' ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+            {showAddForm && subView === 'master' ? 'Close Form' : 'Add Product'}
+          </button>
+        </div>
       </div>
 
-      {/* VIEW 1: 45-FIELD PRODUCT MASTER */}
+      {/* VIEW 1: CATALOG TABLE + COLLAPSIBLE ADD PRODUCT FORM */}
       {subView === 'master' && (
         <>
-          <form onSubmit={submitProduct} className="bg-white rounded-3xl border border-slate-200 p-6 space-y-5 text-xs">
-            <div className="flex items-center justify-between gap-2">
+          {showAddForm && (
+          <form onSubmit={submitProduct} className="bg-white rounded-2xl border-2 border-brand-green/30 p-6 space-y-5 text-xs shadow-sm">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2 font-display font-bold text-base text-slate-900">
-                <PackagePlus className="w-5 h-5 text-brand-green" /> Add Product / Sellable SKU
+                <PackagePlus className="w-5 h-5 text-brand-green" /> Add New Product / Sellable SKU
               </div>
-              <span className="px-3 py-1 rounded-full bg-emerald-50 text-brand-green-dark font-mono font-bold text-[11px]">
-                Auto Primary Leaf ID: {autoLeafId || '—'}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="px-3 py-1 rounded-full bg-emerald-50 text-brand-green-dark font-mono font-bold text-[11px]">
+                  Leaf ID: {autoLeafId || '—'}
+                </span>
+                <button type="button" onClick={() => setShowAddForm(false)} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {formErr && (
@@ -636,43 +804,93 @@ export function AdminProductMasterPanel({
               )}
             </div>
 
-            <button disabled={saving} type="submit" className="px-6 py-2.5 rounded-full bg-brand-green text-white font-bold">
-              {saving ? 'Saving...' : '+ Save Product Master'}
-            </button>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setShowAddForm(false)} className="px-5 py-2.5 rounded-xl border border-slate-200 text-slate-600 font-bold hover:bg-slate-50">
+                Cancel
+              </button>
+              <button disabled={saving} type="submit" className="px-6 py-2.5 rounded-xl bg-brand-green hover:bg-brand-green-dark text-white font-bold shadow-sm">
+                {saving ? 'Saving...' : 'Save Product to Catalog'}
+              </button>
+            </div>
           </form>
+          )}
 
-          {/* Product Master Table with Channel Controls */}
-          <div className="bg-white rounded-3xl border border-slate-200 overflow-x-auto">
+          {/* Product Master Table with Search, Filters & Channel Controls */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+            <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-[220px] max-w-md">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={catalogSearch}
+                  onChange={(e) => setCatalogSearch(e.target.value)}
+                  placeholder="Search by product name, SKU, barcode, or brand..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:bg-white focus:border-brand-green focus:outline-none"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                {[
+                  ['all', `All (${products.length})`],
+                  ['web', 'Website Live'],
+                  ['pos', 'POS Enabled'],
+                  ['unverified', 'Unverified'],
+                  ['low_stock', 'Low Stock (≤5)'],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setChannelFilter(key as any)}
+                    className={`px-3 py-1.5 rounded-lg font-bold transition ${
+                      channelFilter === key
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 border-b border-slate-200">
+              <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="p-3">SKU / Leaf ID</th>
-                  <th className="p-3">Product &amp; Brand</th>
-                  <th className="p-3">MRP / POS / Web</th>
-                  <th className="p-3">Channel Controls (Click to toggle)</th>
-                  <th className="p-3">Stock</th>
+                  <th className="p-3.5">Product</th>
+                  <th className="p-3.5">SKU / Category</th>
+                  <th className="p-3.5">Pricing (MRP / POS / Web)</th>
+                  <th className="p-3.5">Channel Controls</th>
+                  <th className="p-3.5 text-right">Stock</th>
+                  <th className="p-3.5 text-right">Edit</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {products.map((p) => (
-                  <tr key={p.id}>
-                    <td className="p-3 font-mono">
+                {filteredCatalog.map((p) => {
+                  const totalStock = (p.variants || []).reduce((s: number, v: any) => s + Number(v.stock_on_hand || 0), 0);
+                  const thumb = (Array.isArray(p.images) && p.images[0]) || FAVICON_MARK_SRC;
+                  return (
+                  <tr key={p.id} className="hover:bg-slate-50/70 transition">
+                    <td className="p-3.5">
+                      <div className="flex items-center gap-3">
+                        <img src={thumb} alt={p.name} className="w-10 h-10 rounded-xl object-contain bg-slate-50 border border-slate-200 p-1 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 line-clamp-1">{p.name}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {p.brand_name || 'Unbranded'} • {(p.applicable_species_tags || []).join(', ') || p.pet_type || 'General'}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="p-3.5 font-mono">
                       <div className="font-bold text-slate-900">{p.sku}</div>
                       <div className="text-[11px] text-emerald-700">{p.primary_leaf_id || p.category_slug || '—'}</div>
                     </td>
-                    <td className="p-3">
-                      <div className="font-semibold text-slate-900">{p.name}</div>
+                    <td className="p-3.5 whitespace-nowrap tabular-nums">
+                      <div>MRP: <span className="font-bold text-slate-900">{formatINR(p.mrp ?? p.selling_price)}</span></div>
                       <div className="text-[11px] text-slate-500">
-                        {p.brand_name || '—'} • {(p.applicable_species_tags || []).join(', ')}
+                        POS: <strong className="text-slate-700">{formatINR(p.pos_price ?? p.sale_price ?? p.selling_price)}</strong> • Web: <strong className="text-slate-700">{formatINR(p.website_price ?? p.sale_price ?? p.selling_price)}</strong>
                       </div>
                     </td>
-                    <td className="p-3 whitespace-nowrap">
-                      <div>MRP: <span className="font-bold">{formatINR(p.mrp ?? p.selling_price)}</span></div>
-                      <div className="text-[11px] text-slate-600">
-                        POS: {formatINR(p.pos_price ?? p.sale_price ?? p.selling_price)} • Web: {formatINR(p.website_price ?? p.sale_price ?? p.selling_price)}
-                      </div>
-                    </td>
-                    <td className="p-3">
+                    <td className="p-3.5">
                       <div className="flex flex-wrap gap-1.5">
                         <button
                           type="button"
@@ -704,39 +922,180 @@ export function AdminProductMasterPanel({
                         </button>
                       </div>
                     </td>
-                    <td className="p-3 font-bold">
-                      {(p.variants || []).reduce((s: number, v: any) => s + Number(v.stock_on_hand || 0), 0)}
+                    <td className="p-3.5 text-right">
+                      <span className={`inline-flex px-2.5 py-1 rounded-full text-[11px] font-bold tabular-nums ${
+                        totalStock <= 0
+                          ? 'bg-rose-100 text-rose-700'
+                          : totalStock <= 5
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                      }`}>
+                        {totalStock} units
+                      </span>
+                    </td>
+                    <td className="p-3.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => openEditDrawer(p)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-900 hover:bg-slate-900 hover:text-white text-slate-700 text-[11px] font-semibold transition"
+                      >
+                        <Pencil className="w-3 h-3" /> Edit
+                      </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
+                {filteredCatalog.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="p-10 text-center text-slate-400">
+                      No products match your search or filter. Click <strong>+ Add Product</strong> or <strong>Bulk CSV Import</strong> above.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
+            </div>
           </div>
+
+          {/* Inline Product Edit Slide-Over Drawer */}
+          {editingProd && (
+            <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[1px] flex justify-end">
+              <form
+                onSubmit={handleSaveEditDrawer}
+                className="w-full max-w-md bg-white h-full shadow-2xl border-l border-slate-200 flex flex-col justify-between overflow-y-auto"
+              >
+                <div className="p-6 space-y-4 text-xs">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <div>
+                      <h3 className="font-display font-bold text-base text-slate-900">Edit Product</h3>
+                      <p className="text-[11px] font-mono text-slate-500">{editingProd.sku}</p>
+                    </div>
+                    <button type="button" onClick={() => setEditingProd(null)} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    <label className="block">
+                      <span className="font-semibold text-slate-700 block mb-1">Product Name</span>
+                      <input required value={editingProd.name} onChange={(e) => setEditingProd({ ...editingProd, name: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:border-slate-900 focus:outline-none" />
+                    </label>
+                    <label className="block">
+                      <span className="font-semibold text-slate-700 block mb-1">Barcode / GTIN</span>
+                      <input value={editingProd.barcode} onChange={(e) => setEditingProd({ ...editingProd, barcode: e.target.value })} className="w-full px-3 py-2 rounded-lg border border-slate-200 font-mono focus:border-slate-900 focus:outline-none" />
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="block">
+                        <span className="font-semibold text-slate-700 block mb-1">MRP (₹)</span>
+                        <input required type="number" step="0.01" value={editingProd.mrp} onChange={(e) => setEditingProd({ ...editingProd, mrp: e.target.value })} className="w-full px-2.5 py-2 rounded-lg border border-slate-200 tabular-nums" />
+                      </label>
+                      <label className="block">
+                        <span className="font-semibold text-slate-700 block mb-1">POS (₹)</span>
+                        <input required type="number" step="0.01" value={editingProd.posPrice} onChange={(e) => setEditingProd({ ...editingProd, posPrice: e.target.value })} className="w-full px-2.5 py-2 rounded-lg border border-slate-200 tabular-nums" />
+                      </label>
+                      <label className="block">
+                        <span className="font-semibold text-slate-700 block mb-1">Web (₹)</span>
+                        <input required type="number" step="0.01" value={editingProd.websitePrice} onChange={(e) => setEditingProd({ ...editingProd, websitePrice: e.target.value })} className="w-full px-2.5 py-2 rounded-lg border border-slate-200 tabular-nums" />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block">
+                        <span className="font-semibold text-slate-700 block mb-1">GST %</span>
+                        <input type="number" step="0.1" value={editingProd.gstRate} onChange={(e) => setEditingProd({ ...editingProd, gstRate: e.target.value })} placeholder="e.g. 18" className="w-full px-2.5 py-2 rounded-lg border border-slate-200" />
+                      </label>
+                      <label className="block">
+                        <span className="font-semibold text-slate-700 block mb-1">Prescription</span>
+                        <select value={editingProd.prescriptionCheck} onChange={(e) => setEditingProd({ ...editingProd, prescriptionCheck: e.target.value })} className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white">
+                          <option value="Not Required">Not Required</option>
+                          <option value="Recommended">Recommended</option>
+                          <option value="Required">Required</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label className="block">
+                      <span className="font-semibold text-slate-700 block mb-1">Primary Image URL</span>
+                      <input value={editingProd.imageUrl} onChange={(e) => setEditingProd({ ...editingProd, imageUrl: e.target.value })} placeholder="https://..." className="w-full px-3 py-2 rounded-lg border border-slate-200" />
+                    </label>
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+                      <label className="flex items-center gap-2 font-semibold text-slate-700">
+                        <input type="checkbox" checked={editingProd.productVerified} onChange={(e) => setEditingProd({ ...editingProd, productVerified: e.target.checked })} />
+                        Verified
+                      </label>
+                      <label className="flex items-center gap-2 font-semibold text-slate-700">
+                        <input type="checkbox" checked={editingProd.websiteVisible} onChange={(e) => setEditingProd({ ...editingProd, websiteVisible: e.target.checked })} />
+                        Website Visible
+                      </label>
+                      <label className="flex items-center gap-2 font-semibold text-slate-700">
+                        <input type="checkbox" checked={editingProd.posVisible} onChange={(e) => setEditingProd({ ...editingProd, posVisible: e.target.checked })} />
+                        POS Visible
+                      </label>
+                      <label className="flex items-center gap-2 font-semibold text-slate-700">
+                        <input type="checkbox" checked={editingProd.activeStatus} onChange={(e) => setEditingProd({ ...editingProd, activeStatus: e.target.checked })} />
+                        Active
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2 text-xs">
+                  <button type="button" onClick={() => setEditingProd(null)} className="px-4 py-2 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-100">
+                    Cancel
+                  </button>
+                  <button type="submit" disabled={editSaving} className="px-5 py-2 rounded-lg bg-brand-green hover:bg-brand-green-dark text-white font-semibold disabled:opacity-50">
+                    {editSaving ? 'Saving...' : 'Save Changes'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </>
       )}
 
       {/* VIEW 2: GOVERNED CSV / EXCEL IMPORT */}
       {subView === 'import' && (
-        <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4 text-xs">
-          <div className="flex items-center gap-2 font-display font-bold text-base text-slate-900">
-            <Upload className="w-5 h-5 text-brand-green" /> Governed Product Master Import (Preview &amp; Rejects Report)
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5 text-xs shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <div className="flex items-center gap-2 font-display font-bold text-base text-slate-900">
+                <Upload className="w-5 h-5 text-brand-green" /> Bulk Product Import (CSV / Excel Export)
+              </div>
+              <p className="text-slate-500 mt-0.5">
+                Download the template, fill your products in Excel/Google Sheets, save as <code>.csv</code>, and upload below.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={downloadSampleTemplate} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold">
+                <Download className="w-3.5 h-3.5" /> Download Template CSV
+              </button>
+              <a href={`${API_BASE}/api/v1/catalog/export/csv`} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-50 text-brand-blue font-bold">
+                <FileSpreadsheet className="w-3.5 h-3.5" /> Download Current Catalog
+              </a>
+            </div>
           </div>
-          <p className="text-slate-500">
-            Paste CSV exported from the <strong>Product entry</strong> sheet. Supports workbook headers (<code>SKU,Parent Product ID,Barcode / GTIN,Product Name,Brand,Primary Category,Subcategory,Sub-subcategory,MRP (INR),POS Price (INR),Website Price (INR),Product Verified,Website Visible,POS Visible</code>).
-          </p>
-          <textarea
-            rows={7}
-            value={csvText}
-            onChange={(e) => setCsvText(e.target.value)}
-            placeholder="SKU,Parent Product ID,Barcode / GTIN,Product Name,Brand,Primary Category,Subcategory,Sub-subcategory,MRP (INR),POS Price (INR),Website Price (INR),Product Verified,Website Visible,POS Visible"
-            className="w-full p-3 rounded-2xl border border-slate-200 font-mono text-[11px]"
-          />
+
+          <label className="block border-2 border-dashed border-slate-300 hover:border-brand-green rounded-2xl p-6 text-center cursor-pointer bg-slate-50/70 hover:bg-emerald-50/30 transition">
+            <Upload className="w-7 h-7 text-brand-green mx-auto mb-2" />
+            <div className="font-bold text-sm text-slate-900">Click to Upload .CSV File</div>
+            <div className="text-[11px] text-slate-500 mt-1">Automatically validates rows and generates a rejects report before saving</div>
+            <input type="file" accept=".csv,text/csv" onChange={handleCsvFileUpload} className="hidden" />
+          </label>
+
+          <div>
+            <label className="font-bold text-slate-700 block mb-1.5">Or Paste CSV Contents Directly</label>
+            <textarea
+              rows={6}
+              value={csvText}
+              onChange={(e) => setCsvText(e.target.value)}
+              placeholder="SKU,Parent Product ID,Barcode / GTIN,Product Name,Brand,Primary Category,Subcategory,Sub-subcategory,MRP (INR),POS Price (INR),Website Price (INR),Product Verified,Website Visible,POS Visible"
+              className="w-full p-3 rounded-xl border border-slate-200 font-mono text-[11px] bg-slate-50 focus:bg-white focus:border-brand-green focus:outline-none"
+            />
+          </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={handlePreviewImport} className="px-5 py-2.5 rounded-full bg-slate-900 text-white font-bold">
+            <button type="button" onClick={handlePreviewImport} className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold">
               1. Validate &amp; Preview Import
             </button>
             {importPreview?.validCount > 0 && (
-              <button type="button" onClick={handleCommitImport} className="px-5 py-2.5 rounded-full bg-brand-green text-white font-bold">
+              <button type="button" onClick={handleCommitImport} className="px-5 py-2.5 rounded-xl bg-brand-green hover:bg-brand-green-dark text-white font-bold shadow-sm">
                 2. Commit {importPreview.validCount} Valid Rows
               </button>
             )}
