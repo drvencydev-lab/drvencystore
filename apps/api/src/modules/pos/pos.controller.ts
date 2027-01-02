@@ -789,7 +789,19 @@ export class PosController {
                   'reference', op.gateway_payment_id
                 ))
                 FROM order_payments op WHERE op.order_id = o.id AND op.status = 'captured'
-              ), '[]'::json) AS payments
+              ), '[]'::json) AS payments,
+              COALESCE((
+                SELECT json_agg(json_build_object(
+                  'id', a.id,
+                  'editedBy', au.full_name,
+                  'editedAt', a.created_at,
+                  'oldValues', a.old_values,
+                  'newValues', a.new_values
+                ) ORDER BY a.created_at DESC)
+                FROM audit_logs a
+                LEFT JOIN users au ON au.id = a.actor_id
+                WHERE a.action = 'edit_pos_bill' AND a.entity_id = o.id::text
+              ), '[]'::json) AS revisions
        FROM orders o
        LEFT JOIN customers c ON c.id = o.customer_id
        LEFT JOIN users u ON u.id = o.cashier_id
@@ -809,6 +821,7 @@ export class PosController {
     @Body()
     body: {
       items: Array<{ variantId: string; sku?: string; quantity: number }>;
+      discountAmount?: number;
       reason?: string;
       adjustmentMethod?: 'cash' | 'upi' | 'debit_card' | 'credit_card' | 'store_credit';
       adjustmentReference?: string;
@@ -840,9 +853,17 @@ export class PosController {
         actorId = uRes.rows[0]?.id || null;
       }
 
-      // 1. Load original items and compute per-variant quantity deltas
-      const oldItemsRes = await tx.query<{ variant_id: string; quantity: number; product_name: string }>(
-        `SELECT variant_id, quantity, product_name FROM order_items WHERE order_id = $1`,
+      // 1. Load original items (full snapshot for Old vs New bill comparison)
+      const oldItemsRes = await tx.query<{
+        variant_id: string;
+        sku: string;
+        product_name: string;
+        variant_name: string;
+        quantity: number;
+        unit_price: number;
+        line_total: number;
+      }>(
+        `SELECT variant_id, sku, product_name, variant_name, quantity, unit_price, line_total FROM order_items WHERE order_id = $1`,
         [origOrder.id],
       );
       const oldQtyByVariant = new Map<string, number>();
@@ -958,7 +979,8 @@ export class PosController {
       }
 
       const origDiscount = Number(origOrder.discount_amount || 0);
-      const effectiveDiscount = Math.min(origDiscount, newSubtotal);
+      const requestedDiscount = body.discountAmount !== undefined ? Math.max(0, Number(body.discountAmount) || 0) : origDiscount;
+      const effectiveDiscount = Math.min(requestedDiscount, newSubtotal);
       const deliveryCharge = Number(origOrder.shipping_charge || 0);
       const newTotal = Math.max(0, Number((newSubtotal + newExclusiveTax - effectiveDiscount + deliveryCharge).toFixed(2)));
       const oldTotal = Number(origOrder.total_amount || 0);
@@ -1026,8 +1048,32 @@ export class PosController {
           actorId,
           req.user.roles?.[0] || 'staff',
           origOrder.id,
-          JSON.stringify({ totalAmount: oldTotal, items: oldItemsRes.rows }),
-          JSON.stringify({ totalAmount: newTotal, diff, reason: body.reason || null }),
+          JSON.stringify({
+            invoiceNumber: origOrder.invoice_number,
+            subtotal: Number(origOrder.subtotal || 0),
+            discountAmount: origDiscount,
+            totalAmount: oldTotal,
+            items: oldItemsRes.rows.map((oi) => ({
+              variantId: oi.variant_id,
+              sku: oi.sku,
+              productName: oi.product_name,
+              variantName: oi.variant_name,
+              quantity: Number(oi.quantity),
+              unitPrice: Number(oi.unit_price),
+              lineTotal: Number(oi.line_total),
+            })),
+          }),
+          JSON.stringify({
+            invoiceNumber: origOrder.invoice_number,
+            subtotal: newSubtotal,
+            discountAmount: effectiveDiscount,
+            totalAmount: newTotal,
+            diff,
+            adjustmentMethod: adjMethod,
+            adjustmentReference: adjRef,
+            reason: body.reason || null,
+            items: newLineItems,
+          }),
         ],
       );
 

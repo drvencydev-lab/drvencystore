@@ -329,6 +329,135 @@ export class AnalyticsController {
     };
   }
 
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin', 'business_owner', 'store_manager', 'accountant')
+  @Get('analytics/accounts-ledger')
+  async accountsLedger(@Query('range') range = '30d') {
+    const orderConds: string[] = [`o.status <> 'cancelled'`];
+    const moveConds: string[] = ['TRUE'];
+    const editConds: string[] = [`a.action = 'edit_pos_bill'`];
+
+    if (range === 'today') {
+      orderConds.push(`o.created_at::date = CURRENT_DATE`);
+      moveConds.push(`m.created_at::date = CURRENT_DATE`);
+      editConds.push(`a.created_at::date = CURRENT_DATE`);
+    } else if (range === '7d') {
+      orderConds.push(`o.created_at >= NOW() - INTERVAL '7 days'`);
+      moveConds.push(`m.created_at >= NOW() - INTERVAL '7 days'`);
+      editConds.push(`a.created_at >= NOW() - INTERVAL '7 days'`);
+    } else if (range === '30d') {
+      orderConds.push(`o.created_at >= NOW() - INTERVAL '30 days'`);
+      moveConds.push(`m.created_at >= NOW() - INTERVAL '30 days'`);
+      editConds.push(`a.created_at >= NOW() - INTERVAL '30 days'`);
+    }
+
+    const orderWhere = orderConds.join(' AND ');
+    const moveWhere = moveConds.join(' AND ');
+    const editWhere = editConds.join(' AND ');
+
+    const [revRes, payRes, moveSumRes, movesRes, shiftsRes, editsRes, supRes, heldRes] = await Promise.all([
+      this.db.query(
+        `SELECT COUNT(*)::int AS total_bills,
+                COALESCE(SUM(o.total_amount),0)::numeric(14,2) AS total_revenue,
+                COALESCE(SUM(o.total_amount) FILTER (WHERE o.source = 'pos'),0)::numeric(14,2) AS pos_revenue,
+                COALESCE(SUM(o.total_amount) FILTER (WHERE o.source <> 'pos'),0)::numeric(14,2) AS online_revenue,
+                COALESCE(SUM(o.discount_amount),0)::numeric(14,2) AS total_discounts,
+                COALESCE(SUM(o.tax_amount),0)::numeric(14,2) AS total_tax,
+                COALESCE(SUM(o.total_amount) FILTER (WHERE o.status IN ('returned','refunded')),0)::numeric(14,2) AS total_refunds
+         FROM orders o WHERE ${orderWhere}`,
+      ),
+      this.db.query(
+        `SELECT op.method, COUNT(*)::int AS transactions, COALESCE(SUM(op.amount),0)::numeric(14,2) AS total
+         FROM order_payments op
+         JOIN orders o ON o.id = op.order_id
+         WHERE ${orderWhere} AND op.status = 'captured'
+         GROUP BY op.method ORDER BY total DESC`,
+      ),
+      this.db.query(
+        `SELECT COALESCE(SUM(m.amount) FILTER (WHERE m.movement_type = 'expense'),0)::numeric(14,2) AS cash_expenses,
+                COALESCE(SUM(m.amount) FILTER (WHERE m.movement_type = 'withdrawal'),0)::numeric(14,2) AS cash_withdrawals,
+                COALESCE(SUM(m.amount) FILTER (WHERE m.movement_type = 'deposit'),0)::numeric(14,2) AS cash_deposits
+         FROM pos_cash_movements m WHERE ${moveWhere}`,
+      ),
+      this.db.query(
+        `SELECT m.id, m.movement_type, m.amount, m.reason, m.created_at, u.full_name AS actor_name
+         FROM pos_cash_movements m
+         LEFT JOIN users u ON u.id = m.actor_id
+         WHERE ${moveWhere}
+         ORDER BY m.created_at DESC LIMIT 40`,
+      ),
+      this.db.query(
+        `SELECT s.*, u.full_name AS cashier_name
+         FROM pos_shifts s
+         LEFT JOIN users u ON u.id = s.cashier_id
+         ORDER BY s.opened_at DESC LIMIT 20`,
+      ),
+      this.db.query(
+        `SELECT a.id, a.entity_id AS order_id, a.old_values, a.new_values, a.created_at,
+                u.full_name AS edited_by,
+                o.invoice_number, o.order_number,
+                c.full_name AS customer_name
+         FROM audit_logs a
+         LEFT JOIN users u ON u.id = a.actor_id
+         LEFT JOIN orders o ON o.id::text = a.entity_id
+         LEFT JOIN customers c ON c.id = o.customer_id
+         WHERE ${editWhere}
+         ORDER BY a.created_at DESC LIMIT 50`,
+      ),
+      this.db.query(
+        `SELECT id, name, company_name, phone, payment_terms, outstanding_balance
+         FROM suppliers ORDER BY outstanding_balance DESC LIMIT 30`,
+      ),
+      this.db.query(`SELECT id, payload FROM pos_held_bills`),
+    ]);
+
+    let heldValue = 0;
+    for (const h of heldRes.rows) {
+      try {
+        const p = typeof h.payload === 'string' ? JSON.parse(h.payload) : h.payload;
+        heldValue += Number(p?.grandTotal || 0);
+      } catch {}
+    }
+
+    const rev = revRes.rows[0] || {};
+    const mv = moveSumRes.rows[0] || {};
+    const supplierPayables = supRes.rows.reduce((s: number, r: any) => s + Number(r.outstanding_balance || 0), 0);
+    const totalRevenue = Number(rev.total_revenue || 0);
+    const totalRefunds = Number(rev.total_refunds || 0);
+    const cashExpenses = Number(mv.cash_expenses || 0);
+    const cashWithdrawals = Number(mv.cash_withdrawals || 0);
+    const cashDeposits = Number(mv.cash_deposits || 0);
+    const netCashFlow = Number((totalRevenue + cashDeposits - totalRefunds - cashExpenses - cashWithdrawals).toFixed(2));
+
+    return {
+      range,
+      generatedAt: new Date().toISOString(),
+      summary: {
+        totalBills: Number(rev.total_bills || 0),
+        totalRevenue,
+        posRevenue: Number(rev.pos_revenue || 0),
+        onlineRevenue: Number(rev.online_revenue || 0),
+        totalDiscounts: Number(rev.total_discounts || 0),
+        totalTax: Number(rev.total_tax || 0),
+        totalRefunds,
+        cashExpenses,
+        cashWithdrawals,
+        cashDeposits,
+        supplierPayables: Number(supplierPayables.toFixed(2)),
+        netCashFlow,
+        editedBillsCount: editsRes.rows.length,
+        heldCount: heldRes.rows.length,
+        heldValue: Number(heldValue.toFixed(2)),
+      },
+      paymentBreakdown: payRes.rows,
+      editedBills: editsRes.rows,
+      shifts: shiftsRes.rows,
+      cashMovements: movesRes.rows,
+      suppliers: supRes.rows,
+    };
+  }
+
   // ============================================================================
   // DR. VENKY'S ANIMAL HOSPITAL INTEGRATION GATEWAY (NON-CLINICAL BOUNDARY)
   // ============================================================================

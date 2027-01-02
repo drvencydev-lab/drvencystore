@@ -34,12 +34,13 @@ import {
   Truck,
   Upload,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { API_BASE, apiFetch, FAVICON_MARK_SRC, formatINR } from '@/lib/api';
 import { useStore } from '@/lib/store';
 
-type AdminTab = 'overview' | 'products' | 'inventory' | 'procurement' | 'orders' | 'crm' | 'cms' | 'integrations' | 'rbac';
+type AdminTab = 'overview' | 'accounts' | 'products' | 'inventory' | 'procurement' | 'orders' | 'crm' | 'cms' | 'integrations' | 'rbac';
 
 export default function AdminDashboardPage() {
   const { session, setSession } = useStore();
@@ -56,6 +57,12 @@ export default function AdminDashboardPage() {
   const [gstMonth, setGstMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [gstReport, setGstReport] = useState<any>(null);
   const [gstReportLoading, setGstReportLoading] = useState(false);
+
+  // Admin Accounts & Bookkeeping Ledger
+  const [accountsRange, setAccountsRange] = useState<'today' | '7d' | '30d' | 'all'>('30d');
+  const [accountsLedger, setAccountsLedger] = useState<any>(null);
+  const [accountsLoading, setAccountsLoading] = useState(false);
+  const [selectedEditedAudit, setSelectedEditedAudit] = useState<any>(null);
   const [products, setProducts] = useState<any[]>([]);
   const [invSummary, setInvSummary] = useState<any>(null);
   const [batches, setBatches] = useState<any[]>([]);
@@ -145,13 +152,22 @@ export default function AdminDashboardPage() {
   }, [token, tab, salesReportRange, overview]);
 
   useEffect(() => {
-    if (!token || tab !== 'overview') return;
+    if (!token || (tab !== 'overview' && tab !== 'accounts')) return;
     setGstReportLoading(true);
     apiFetch(`/api/v1/analytics/gst-report?month=${gstMonth}`, { token })
       .then(setGstReport)
       .catch(() => setGstReport(null))
       .finally(() => setGstReportLoading(false));
   }, [token, tab, gstMonth, overview]);
+
+  useEffect(() => {
+    if (!token || tab !== 'accounts') return;
+    setAccountsLoading(true);
+    apiFetch(`/api/v1/analytics/accounts-ledger?range=${accountsRange}`, { token })
+      .then(setAccountsLedger)
+      .catch(() => setAccountsLedger(null))
+      .finally(() => setAccountsLoading(false));
+  }, [token, tab, accountsRange, overview]);
 
   const downloadCsvFile = (filename: string, lines: string[]) => {
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -485,6 +501,7 @@ export default function AdminDashboardPage() {
       heading: 'Operations',
       items: [
         { id: 'overview', label: 'Executive Overview', icon: LayoutDashboard },
+        { id: 'accounts', label: 'Accounts & Ledger', icon: Wallet },
         { id: 'orders', label: 'Orders & Invoices', icon: ShoppingCart, badge: orders.length },
       ],
     },
@@ -512,6 +529,7 @@ export default function AdminDashboardPage() {
 
   const activeSectionMeta: Record<AdminTab, { title: string; subtitle: string }> = {
     overview: { title: 'Executive Overview', subtitle: 'Real-time omnichannel revenue, order velocity, and inventory health.' },
+    accounts: { title: 'Accounts, Cashflow & Audit Ledger', subtitle: 'Track revenue, payment modes, cash register shifts, petty expenses, edited bills (Old vs New), supplier payables & GST exports.' },
     products: { title: 'Products & Catalog', subtitle: 'Manage SKUs, pricing, channel visibility, and bulk CSV imports/exports.' },
     inventory: { title: 'FEFO Inventory & Batches', subtitle: 'Track expiry dates, batch stock, and storefront category visibility.' },
     procurement: { title: 'Suppliers & Purchase Orders', subtitle: 'Manage vendor directory, raise purchase orders, and print PO slips.' },
@@ -983,6 +1001,283 @@ export default function AdminDashboardPage() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* 1B. ACCOUNTS & LEDGER */}
+      {tab === 'accounts' && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 p-4">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {([
+                ['today', 'Today'],
+                ['7d', 'Last 7 Days'],
+                ['30d', 'Last 30 Days'],
+                ['all', 'All Time'],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setAccountsRange(key)}
+                  className={`px-3.5 py-2 rounded-xl font-bold border transition ${
+                    accountsRange === key
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <input
+                type="month"
+                value={gstMonth}
+                onChange={(e) => setGstMonth(e.target.value)}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 font-mono font-bold"
+              />
+              <button
+                type="button"
+                onClick={exportGstSalesRegisterCsv}
+                disabled={!gstReport?.invoices?.length}
+                className="px-3 py-2 rounded-xl bg-brand-blue hover:bg-brand-blue-dark disabled:opacity-40 text-white font-bold"
+              >
+                GSTR-1 Sales CSV
+              </button>
+              <button
+                type="button"
+                onClick={exportGstHsnCsv}
+                disabled={!gstReport?.hsnSummary?.length}
+                className="px-3 py-2 rounded-xl bg-brand-green hover:bg-brand-green-dark disabled:opacity-40 text-white font-bold"
+              >
+                HSN Summary CSV
+              </button>
+            </div>
+          </div>
+
+          {accountsLoading ? (
+            <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center text-xs text-slate-400">
+              Loading accounts ledger...
+            </div>
+          ) : accountsLedger ? (
+            <>
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-5">
+                  <div className="text-xs text-slate-500">Total Revenue</div>
+                  <div className="text-2xl font-extrabold text-brand-green mt-1 tabular-nums">{formatINR(accountsLedger.summary?.totalRevenue)}</div>
+                  <div className="text-[11px] text-slate-500 mt-1">
+                    POS: {formatINR(accountsLedger.summary?.posRevenue)} • Web: {formatINR(accountsLedger.summary?.onlineRevenue)}
+                  </div>
+                </div>
+                <div className="bg-white rounded-2xl border border-emerald-200 p-5">
+                  <div className="text-xs text-emerald-800 font-semibold">Net Cash Flow</div>
+                  <div className="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">{formatINR(accountsLedger.summary?.netCashFlow)}</div>
+                  <div className="text-[11px] text-slate-500 mt-1">{accountsLedger.summary?.totalBills || 0} completed bills</div>
+                </div>
+                <div className="bg-white rounded-2xl border border-rose-200 p-5">
+                  <div className="text-xs text-rose-700 font-semibold">Refunds &amp; Expenses</div>
+                  <div className="text-2xl font-extrabold text-rose-700 mt-1 tabular-nums">
+                    {formatINR(Number(accountsLedger.summary?.totalRefunds || 0) + Number(accountsLedger.summary?.cashExpenses || 0))}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-1">
+                    Refunds: {formatINR(accountsLedger.summary?.totalRefunds)} • Petty: {formatINR(accountsLedger.summary?.cashExpenses)}
+                  </div>
+                </div>
+                <div className="bg-white rounded-2xl border border-amber-200 p-5">
+                  <div className="text-xs text-amber-800 font-semibold">Supplier Payables</div>
+                  <div className="text-2xl font-extrabold text-amber-700 mt-1 tabular-nums">{formatINR(accountsLedger.summary?.supplierPayables)}</div>
+                  <div className="text-[11px] text-slate-500 mt-1">Held bills: {accountsLedger.summary?.heldCount || 0} ({formatINR(accountsLedger.summary?.heldValue)})</div>
+                </div>
+                <div className="bg-white rounded-2xl border border-sky-200 p-5">
+                  <div className="text-xs text-brand-blue font-semibold">Edited Bills (Audit)</div>
+                  <div className="text-2xl font-extrabold text-brand-blue mt-1 tabular-nums">{accountsLedger.summary?.editedBillsCount || 0}</div>
+                  <div className="text-[11px] text-slate-500 mt-1">Old &amp; New snapshots saved</div>
+                </div>
+              </div>
+
+              {/* Payment Mode Breakdown */}
+              <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3">
+                <h2 className="font-display font-bold text-base text-slate-900">Collections by Payment Mode</h2>
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs">
+                  {(['upi', 'cash', 'debit_card', 'credit_card', 'store_credit', 'razorpay'] as const).map((m) => {
+                    const row = (accountsLedger.paymentBreakdown || []).find((x: any) => x.method === m);
+                    return (
+                      <div key={m} className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70">
+                        <div className="text-[10px] font-bold uppercase text-slate-400">{m.replace('_', ' ')}</div>
+                        <div className="text-lg font-extrabold text-slate-900 mt-1 tabular-nums">{formatINR(row?.total || 0)}</div>
+                        <div className="text-[11px] text-slate-500">{row?.transactions || 0} transactions</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Old vs New Edited Bills Audit Table */}
+              <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="font-display font-bold text-base text-slate-900">Edited POS Bills Ledger (Old vs New Saved)</h2>
+                    <p className="text-xs text-slate-500">Every edited bill preserves both the original and revised line items and totals.</p>
+                  </div>
+                </div>
+                <div className="overflow-x-auto rounded-2xl border border-slate-200">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                      <tr>
+                        <th className="p-3">Invoice #</th>
+                        <th className="p-3">Customer</th>
+                        <th className="p-3">Edited By / Date</th>
+                        <th className="p-3">Reason</th>
+                        <th className="p-3 text-right">Old Total</th>
+                        <th className="p-3 text-right">New Total</th>
+                        <th className="p-3 text-right">Diff</th>
+                        <th className="p-3 text-right">Compare</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(accountsLedger.editedBills || []).map((eb: any) => {
+                        const oldV = eb.old_values || {};
+                        const newV = eb.new_values || {};
+                        const diff = Number(newV.diff ?? Number(newV.totalAmount || 0) - Number(oldV.totalAmount || 0));
+                        return (
+                          <tr key={eb.id} className="hover:bg-slate-50/70">
+                            <td className="p-3 font-mono font-bold text-slate-900">{eb.invoice_number || oldV.invoiceNumber || eb.order_id}</td>
+                            <td className="p-3 text-slate-700">{eb.customer_name || 'Walk-in'}</td>
+                            <td className="p-3 text-slate-600">
+                              <div className="font-semibold text-slate-800">{eb.edited_by || 'Staff'}</div>
+                              <div className="text-[10px] text-slate-400">{new Date(eb.created_at).toLocaleString('en-IN')}</div>
+                            </td>
+                            <td className="p-3 text-slate-600 max-w-[200px] truncate">{newV.reason || 'Bill edited'}</td>
+                            <td className="p-3 text-right tabular-nums text-slate-600">{formatINR(oldV.totalAmount || 0)}</td>
+                            <td className="p-3 text-right tabular-nums font-bold text-slate-900">{formatINR(newV.totalAmount || 0)}</td>
+                            <td className={`p-3 text-right tabular-nums font-bold ${diff > 0 ? 'text-brand-blue' : diff < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                              {diff > 0 ? `+${formatINR(diff)}` : diff < 0 ? `-${formatINR(Math.abs(diff))}` : '₹0'}
+                            </td>
+                            <td className="p-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedEditedAudit(eb)}
+                                className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 hover:bg-blue-100 text-brand-blue font-bold text-[11px]"
+                              >
+                                Old vs New
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {(!accountsLedger.editedBills || accountsLedger.editedBills.length === 0) && (
+                        <tr>
+                          <td colSpan={8} className="p-6 text-center text-slate-400">No edited bills in this period.</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Shifts Reconciliation & Cash Movements */}
+              <div className="grid lg:grid-cols-2 gap-6">
+                <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3">
+                  <h2 className="font-display font-bold text-base text-slate-900">POS Cash Register Shifts</h2>
+                  <div className="space-y-2 text-xs max-h-72 overflow-y-auto">
+                    {(accountsLedger.shifts || []).map((s: any) => (
+                      <div key={s.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900">{s.register_name} • {s.cashier_name || 'Cashier'}</div>
+                          <div className="text-[11px] text-slate-500">
+                            Opened: {new Date(s.opened_at).toLocaleString('en-IN')} • Status: <strong className="uppercase">{s.status}</strong>
+                          </div>
+                        </div>
+                        <div className="text-right tabular-nums">
+                          <div className="font-bold text-brand-green">Exp: {formatINR(s.expected_cash)}</div>
+                          {s.cash_variance !== null && s.cash_variance !== undefined && (
+                            <div className={`text-[11px] font-bold ${Number(s.cash_variance) === 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                              Var: {formatINR(s.cash_variance)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                    {(!accountsLedger.shifts || accountsLedger.shifts.length === 0) && (
+                      <p className="text-slate-400 text-center py-6">No POS shifts recorded yet.</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3">
+                  <h2 className="font-display font-bold text-base text-slate-900">Petty Cash Movements &amp; Supplier Payables</h2>
+                  <div className="space-y-2 text-xs max-h-72 overflow-y-auto">
+                    {(accountsLedger.cashMovements || []).map((m: any) => (
+                      <div key={m.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 capitalize">{m.movement_type} — {m.reason}</div>
+                          <div className="text-[11px] text-slate-500">{m.actor_name || 'Staff'} • {new Date(m.created_at).toLocaleString('en-IN')}</div>
+                        </div>
+                        <span className={`font-extrabold tabular-nums shrink-0 ${m.movement_type === 'deposit' ? 'text-brand-green' : 'text-rose-600'}`}>
+                          {m.movement_type === 'deposit' ? '+' : '-'}{formatINR(m.amount)}
+                        </span>
+                      </div>
+                    ))}
+                    {(!accountsLedger.cashMovements || accountsLedger.cashMovements.length === 0) && (
+                      <p className="text-slate-400 text-center py-6">No petty cash movements in this period.</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : null}
+
+          {/* Admin Old vs New Bill Comparison Modal */}
+          {selectedEditedAudit && (
+            <div className="fixed inset-0 z-50 bg-black/60 grid place-items-center p-4">
+              <div className="bg-white rounded-3xl border border-slate-200 p-6 max-w-3xl w-full space-y-4 text-xs shadow-2xl">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div>
+                    <h3 className="font-display font-bold text-lg text-slate-900">
+                      Bill Audit: {selectedEditedAudit.invoice_number || selectedEditedAudit.old_values?.invoiceNumber}
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Edited by {selectedEditedAudit.edited_by || 'Staff'} on {new Date(selectedEditedAudit.created_at).toLocaleString('en-IN')} • {selectedEditedAudit.new_values?.reason || 'Bill edited'}
+                    </p>
+                  </div>
+                  <button type="button" onClick={() => setSelectedEditedAudit(null)} className="text-slate-400 hover:text-slate-700">
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="rounded-2xl border border-slate-200 p-4 space-y-2">
+                    <div className="flex justify-between font-extrabold border-b border-slate-100 pb-2">
+                      <span className="uppercase text-[10px] text-slate-500">Old Bill (Original)</span>
+                      <span className="tabular-nums text-slate-900">{formatINR(selectedEditedAudit.old_values?.totalAmount || 0)}</span>
+                    </div>
+                    {(selectedEditedAudit.old_values?.items || []).map((it: any, idx: number) => (
+                      <div key={idx} className="flex justify-between gap-2 text-[11px]">
+                        <span className="truncate">{it.productName || it.product_name} ×{it.quantity}</span>
+                        <span className="font-semibold tabular-nums shrink-0">{formatINR(it.lineTotal ?? it.line_total ?? 0)}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-2">
+                    <div className="flex justify-between font-extrabold border-b border-emerald-200/60 pb-2">
+                      <span className="uppercase text-[10px] text-emerald-800">New Bill (Revised)</span>
+                      <span className="tabular-nums text-brand-green">{formatINR(selectedEditedAudit.new_values?.totalAmount || 0)}</span>
+                    </div>
+                    {(selectedEditedAudit.new_values?.items || []).map((it: any, idx: number) => (
+                      <div key={idx} className="flex justify-between gap-2 text-[11px]">
+                        <span className="truncate">{it.productName || it.product_name} ×{it.quantity}</span>
+                        <span className="font-semibold tabular-nums shrink-0">{formatINR(it.lineTotal ?? it.line_total ?? 0)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button type="button" onClick={() => setSelectedEditedAudit(null)} className="px-5 py-2 rounded-xl bg-slate-900 text-white font-bold">
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

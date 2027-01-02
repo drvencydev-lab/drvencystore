@@ -193,11 +193,13 @@ export default function PosPage() {
 
   const [editingBill, setEditingBill] = useState<any>(null);
   const [editBillItems, setEditBillItems] = useState<Array<{ variantId: string; sku: string; productName: string; variantName: string; quantity: number; unitPrice: number }>>([]);
+  const [editDiscountAmt, setEditDiscountAmt] = useState(0);
   const [editAddSearch, setEditAddSearch] = useState('');
   const [editReason, setEditReason] = useState('Customer item exchange / edit');
   const [editAdjMethod, setEditAdjMethod] = useState<'cash' | 'upi' | 'debit_card' | 'credit_card' | 'store_credit'>('cash');
   const [editAdjRef, setEditAdjRef] = useState('');
   const [savingBillEdit, setSavingBillEdit] = useState(false);
+  const [compareRevisionBill, setCompareRevisionBill] = useState<any>(null);
 
   const barcodeRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -369,6 +371,7 @@ export default function PosPage() {
         setShowCustomersModal(false);
         setShowSalesReportModal(false);
         setEditingBill(null);
+        setCompareRevisionBill(null);
         setShiftReport(null);
         setCustomerMatches([]);
       }
@@ -858,6 +861,7 @@ export default function PosPage() {
         unitPrice: Number(it.unitPrice || 0),
       })),
     );
+    setEditDiscountAmt(Number(bill.discount_amount || 0));
     setEditAddSearch('');
     setEditReason('Customer item exchange / edit');
     setEditAdjMethod('cash');
@@ -878,6 +882,7 @@ export default function PosPage() {
             sku: it.sku,
             quantity: it.quantity,
           })),
+          discountAmount: Number(editDiscountAmt || 0),
           reason: editReason.trim() || 'POS bill edited',
           adjustmentMethod: editAdjMethod,
           adjustmentReference: editAdjRef.trim() || undefined,
@@ -2771,6 +2776,15 @@ export default function PosPage() {
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="text-base font-extrabold text-brand-green tabular-nums">{formatINR(b.total_amount)}</span>
+                          {Array.isArray(b.revisions) && b.revisions.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setCompareRevisionBill(b)}
+                              className="px-2.5 py-1.5 rounded-xl bg-blue-50 border border-blue-200 hover:bg-blue-100 text-brand-blue font-bold inline-flex items-center gap-1"
+                            >
+                              <FileText className="w-3.5 h-3.5" /> Old vs New ({b.revisions.length})
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -2828,10 +2842,9 @@ export default function PosPage() {
       {/* Edit / Exchange Existing Bill Modal */}
       {editingBill && (() => {
         const origTotal = Number(editingBill.total_amount || 0);
-        const origDisc = Number(editingBill.discount_amount || 0);
         const origShip = Number(editingBill.shipping_charge || 0);
         const newSub = editBillItems.reduce((s, it) => s + it.unitPrice * it.quantity, 0);
-        const newTotal = Math.max(0, Number((newSub - Math.min(origDisc, newSub) + origShip).toFixed(2)));
+        const newTotal = Math.max(0, Number((newSub - Math.min(Math.max(0, Number(editDiscountAmt || 0)), newSub) + origShip).toFixed(2)));
         const diff = Number((newTotal - origTotal).toFixed(2));
         const addMatches = editAddSearch.trim().length >= 1
           ? products
@@ -2990,6 +3003,17 @@ export default function PosPage() {
               </div>
 
               <div className="grid sm:grid-cols-2 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="font-semibold text-slate-600">Bill Discount (₹)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={editDiscountAmt}
+                    onChange={(e) => setEditDiscountAmt(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </label>
                 {diff !== 0 && (
                   <label className="block space-y-1">
                     <span className="font-semibold text-slate-600">{diff > 0 ? 'Balance Payment Method' : 'Refund Method'}</span>
@@ -3045,6 +3069,77 @@ export default function PosPage() {
           </div>
         );
       })()}
+
+      {/* Old Bill vs New Bill Revision Comparison Modal */}
+      {compareRevisionBill && (
+        <div className="fixed inset-0 z-[70] bg-black/60 grid place-items-center p-4 no-print">
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 max-w-3xl w-full max-h-[88vh] overflow-y-auto space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-display font-bold text-lg text-slate-900">
+                  Saved Bill Revisions — {compareRevisionBill.invoice_number}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Both the original (old) bill and revised (new) bill are permanently preserved for audit &amp; accounting.
+                </p>
+              </div>
+              <button type="button" onClick={() => setCompareRevisionBill(null)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {(compareRevisionBill.revisions || []).map((rev: any, idx: number) => {
+              const oldV = rev.oldValues || {};
+              const newV = rev.newValues || {};
+              return (
+                <div key={rev.id || idx} className="rounded-2xl border border-slate-200 p-4 space-y-3 bg-slate-50/50">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                    <span>
+                      Edited by <strong className="text-slate-900">{rev.editedBy || 'Staff'}</strong> on{' '}
+                      {new Date(rev.editedAt).toLocaleString('en-IN')}
+                    </span>
+                    <span className="font-semibold text-brand-blue">{newV.reason || 'Bill edited'}</span>
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                        <span className="font-extrabold uppercase text-[10px] text-slate-500">Old Bill (Before)</span>
+                        <span className="font-extrabold text-slate-800 tabular-nums">{formatINR(oldV.totalAmount || 0)}</span>
+                      </div>
+                      <div className="space-y-1 text-[11px]">
+                        {(oldV.items || []).map((it: any, i: number) => (
+                          <div key={i} className="flex justify-between gap-2">
+                            <span className="truncate">{it.productName || it.product_name} ×{it.quantity}</span>
+                            <span className="font-semibold tabular-nums shrink-0">{formatINR(it.lineTotal ?? it.line_total ?? 0)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-emerald-50/50 border border-emerald-200 p-3 space-y-2">
+                      <div className="flex items-center justify-between border-b border-emerald-200/60 pb-1.5">
+                        <span className="font-extrabold uppercase text-[10px] text-emerald-800">New Bill (After)</span>
+                        <span className="font-extrabold text-brand-green tabular-nums">{formatINR(newV.totalAmount || 0)}</span>
+                      </div>
+                      <div className="space-y-1 text-[11px]">
+                        {(newV.items || []).map((it: any, i: number) => (
+                          <div key={i} className="flex justify-between gap-2">
+                            <span className="truncate">{it.productName || it.product_name} ×{it.quantity}</span>
+                            <span className="font-semibold tabular-nums shrink-0">{formatINR(it.lineTotal ?? it.line_total ?? 0)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            <div className="flex justify-end">
+              <button type="button" onClick={() => setCompareRevisionBill(null)} className="px-5 py-2 rounded-xl bg-brand-ink text-white font-bold">
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Client-Side Printer Auto-Detection & Configuration Modal */}
       {showPrinterModal && (
