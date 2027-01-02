@@ -37,6 +37,20 @@ import {
   QueuedPosBill,
   removeQueuedBill,
 } from '@/lib/pos-offline';
+import {
+  buildEscPosReceipt,
+  DetectedPrinter,
+  detectSerialPrinter,
+  detectUsbPrinter,
+  getAuthorizedUsbPrinters,
+  isWebSerialSupported,
+  isWebUsbSupported,
+  loadPrinterConfig,
+  PaperWidth,
+  printRawEscPos,
+  SavedPrinterConfig,
+  savePrinterConfig,
+} from '@/lib/pos-printer';
 
 interface PosCartItem {
   variantId: string;
@@ -116,6 +130,7 @@ export default function PosPage() {
 
   // Partial & Full Returns
   const [showReturn, setShowReturn] = useState(false);
+  const [selectedReturnBillId, setSelectedReturnBillId] = useState('');
   const [returnOrderId, setReturnOrderId] = useState('');
   const [returnBillItems, setReturnBillItems] = useState<Array<{ variantId: string; productName: string; variantName: string; maxQty: number; returnQty: number; unitPrice: number }>>([]);
   const [returnReason, setReturnReason] = useState('Customer exchange');
@@ -130,6 +145,17 @@ export default function PosPage() {
   const [rxVerified, setRxVerified] = useState(false);
   const [rxRef, setRxRef] = useState('');
   const [msg, setMsg] = useState<{ text: string; tone: 'info' | 'ok' | 'error' } | null>(null);
+
+  // Client-Side Printer Auto-Detection & ESC/POS Printing
+  const [printerConfig, setPrinterConfig] = useState<SavedPrinterConfig>({
+    printer: null,
+    paperWidth: '80mm',
+    autoPrint: false,
+  });
+  const [detectedPrinters, setDetectedPrinters] = useState<DetectedPrinter[]>([]);
+  const [showPrinterModal, setShowPrinterModal] = useState(false);
+  const [detectingPrinter, setDetectingPrinter] = useState(false);
+  const [printingReceipt, setPrintingReceipt] = useState(false);
 
   const barcodeRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -204,6 +230,21 @@ export default function PosPage() {
       const savedUpi = window.localStorage.getItem('drvenky_pos_upi_id');
       if (savedUpi) setUpiId(savedUpi);
       setIsOnline(navigator.onLine);
+      const savedPrinter = loadPrinterConfig();
+      setPrinterConfig(savedPrinter);
+      getAuthorizedUsbPrinters().then((usbList) => {
+        if (usbList.length > 0) {
+          setDetectedPrinters((prev) => {
+            const ids = new Set(prev.map((p) => p.id));
+            return [...prev, ...usbList.filter((p) => !ids.has(p.id))];
+          });
+          if (!savedPrinter.printer) {
+            const next = { ...savedPrinter, printer: usbList[0] };
+            setPrinterConfig(next);
+            savePrinterConfig(next);
+          }
+        }
+      });
     }
   }, [token]);
 
@@ -273,9 +314,12 @@ export default function PosPage() {
         setShowNewCustomer(false);
         setShowCashMove(false);
         setShowReturn(false);
+        setSelectedReturnBillId('');
         setShiftModal(null);
         setShowPwaHelp(false);
+        setShowPrinterModal(false);
         setShiftReport(null);
+        setCustomerMatches([]);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -571,6 +615,140 @@ export default function PosPage() {
     }
   };
 
+  const updatePrinterConfig = (patch: Partial<SavedPrinterConfig>) => {
+    setPrinterConfig((prev) => {
+      const next = { ...prev, ...patch };
+      savePrinterConfig(next);
+      return next;
+    });
+  };
+
+  const scanLocalSystemPrinters = async (): Promise<DetectedPrinter[]> => {
+    if (!token) return [];
+    try {
+      const res = await apiFetch('/api/v1/pos/printers', { token });
+      return Array.isArray(res?.printers) ? res.printers : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const handleDetectMyPrinter = async () => {
+    setDetectingPrinter(true);
+    try {
+      const found: DetectedPrinter[] = [];
+      // 1. Check local OS printer queue (if API runs locally on the POS counter)
+      const sysPrinters = await scanLocalSystemPrinters();
+      found.push(...sysPrinters);
+
+      // 2. Prompt WebUSB thermal printer discovery on client browser
+      let usbPicked: DetectedPrinter | null = null;
+      if (isWebUsbSupported()) {
+        try {
+          usbPicked = await detectUsbPrinter();
+          found.unshift(usbPicked);
+        } catch (usbErr: any) {
+          if (sysPrinters.length === 0) {
+            // Fall back cleanly to System/Browser printer if user cancels USB chooser or no USB printer is plugged in
+            const browserFallback: DetectedPrinter = {
+              id: 'system:browser-default',
+              name: 'System Default Printer (Browser Dialog)',
+              transport: 'system',
+              isDefault: true,
+              status: 'Ready via Browser Print',
+            };
+            found.push(browserFallback);
+            showToast(
+              usbErr?.message || 'No direct USB printer selected — switched to System Default Printer.',
+              'info',
+            );
+          }
+        }
+      } else if (sysPrinters.length === 0) {
+        found.push({
+          id: 'system:browser-default',
+          name: 'System Default Printer (Browser Dialog)',
+          transport: 'system',
+          isDefault: true,
+          status: 'Ready via Browser Print',
+        });
+      }
+
+      const unique = Array.from(new Map(found.map((p) => [p.id, p])).values());
+      setDetectedPrinters(unique);
+
+      const preferred = usbPicked || unique.find((p) => p.isDefault) || unique[0] || null;
+      if (preferred) {
+        updatePrinterConfig({ printer: preferred });
+        if (usbPicked || sysPrinters.length > 0) {
+          showToast(`Printer detected: ${preferred.name}`, 'ok');
+        }
+      }
+    } finally {
+      setDetectingPrinter(false);
+    }
+  };
+
+  const handleDetectSerialPrinter = async () => {
+    setDetectingPrinter(true);
+    try {
+      const sp = await detectSerialPrinter();
+      setDetectedPrinters((prev) => [sp, ...prev.filter((p) => p.id !== sp.id)]);
+      updatePrinterConfig({ printer: sp });
+      showToast(`Serial/Bluetooth printer connected: ${sp.name}`, 'ok');
+    } catch (err: any) {
+      showToast(err.message || 'Unable to connect serial printer', 'error');
+    } finally {
+      setDetectingPrinter(false);
+    }
+  };
+
+  const handlePrintReceipt = async (rec: any) => {
+    if (!rec) return;
+    const active = printerConfig.printer;
+    if (active && (active.transport === 'webusb' || active.transport === 'webserial')) {
+      setPrintingReceipt(true);
+      try {
+        const bytes = buildEscPosReceipt(rec, printerConfig.paperWidth);
+        await printRawEscPos(bytes, active.transport);
+        showToast(`Printed receipt on ${active.name}`, 'ok');
+        return;
+      } catch (err: any) {
+        showToast(`${err.message || 'Direct print failed'} — opening browser print dialog.`, 'error');
+      } finally {
+        setPrintingReceipt(false);
+      }
+    }
+    window.print();
+  };
+
+  const handleTestPrint = async () => {
+    const sample = {
+      store: dash?.storeSettings || {
+        store_name: "Dr. Venky's Pet Store",
+        address_line1: 'Sun City, Hydershakote, Hyderabad',
+        phone: '+91 73860 90707',
+      },
+      order: {
+        invoice_number: 'TEST-PRINT',
+        created_at: new Date().toISOString(),
+        customer_name: 'Printer Check',
+        subtotal: 0,
+        total_amount: 0,
+      },
+      items: [{ productName: 'POS Thermal Printer Test Line', quantity: 1, lineTotal: 0 }],
+      payments: [{ method: 'cash', amount: 0 }],
+    };
+    const active = printerConfig.printer;
+    if (active && (active.transport === 'webusb' || active.transport === 'webserial')) {
+      await handlePrintReceipt(sample);
+    } else {
+      setReceipt(sample);
+      setShowPrinterModal(false);
+      setTimeout(() => window.print(), 150);
+    }
+  };
+
   const handleCheckout = async () => {
     if (!cart.length || checkingOut) return;
     if (hasRxItems && !rxVerified) {
@@ -600,6 +778,8 @@ export default function PosPage() {
         }
         payments.push({ method: payMethod, amount: amountDueAfterCredit });
       }
+    } else if (payments.length === 0) {
+      payments.push({ method: payMethod === 'split' ? 'cash' : payMethod, amount: 0 });
     }
 
     const idempotencyKey = `pos-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -628,6 +808,11 @@ export default function PosPage() {
       setReceipt(res);
       resetCurrentBill();
       loadPosData();
+      if (printerConfig.autoPrint) {
+        setTimeout(() => {
+          handlePrintReceipt(res);
+        }, 120);
+      }
     } catch (err: any) {
       const isNetworkErr =
         (typeof navigator !== 'undefined' && !navigator.onLine) ||
@@ -711,6 +896,7 @@ export default function PosPage() {
   };
 
   const loadBillForReturn = async (billId: string) => {
+    setSelectedReturnBillId(billId);
     try {
       const res = await apiFetch(`/api/v1/pos/bills/${billId}`, { token });
       setReturnOrderId(res.order.invoice_number || res.order.id);
@@ -764,6 +950,7 @@ export default function PosPage() {
         `${res.partial ? 'Partial return' : 'Return'} ${res.returnRecord.return_number} processed (${formatINR(returnRefundAmt)} via ${returnMethod})${returnRestock ? ' & stock restocked' : ''}.`,
         'ok',
       );
+      setSelectedReturnBillId('');
       setReturnOrderId('');
       setReturnBillItems([]);
       setReturnRefundAmt(0);
@@ -828,9 +1015,9 @@ export default function PosPage() {
   const totalCartUnits = cart.reduce((s, i) => s + i.quantity, 0);
 
   return (
-    <div className="min-h-screen bg-slate-100 p-2.5 sm:p-4 lg:p-5 pb-24 lg:pb-5 space-y-3 overflow-x-hidden">
+    <div className="min-h-screen bg-slate-100 p-2 sm:p-3 lg:p-3.5 pb-24 lg:pb-3.5 space-y-2.5 overflow-x-hidden">
       {/* Top POS Dashboard Strip */}
-      <div className="bg-brand-ink text-white rounded-2xl p-3 sm:p-4 space-y-2.5 no-print">
+      <div className="bg-brand-ink text-white rounded-2xl px-3 py-2.5 sm:px-4 sm:py-3 space-y-2 no-print">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <img src={FAVICON_MARK_SRC} alt="Dr. Venky's Pet Store" className="h-8 sm:h-9 w-auto object-contain rounded-xl bg-white px-1.5 py-0.5 shrink-0" />
@@ -888,6 +1075,21 @@ export default function PosPage() {
             <button onClick={() => setShowReturn(!showReturn)} className="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 inline-flex items-center gap-1 whitespace-nowrap">
               <RotateCcw className="w-3.5 h-3.5" /> Return
             </button>
+            <button
+              type="button"
+              onClick={() => setShowPrinterModal(true)}
+              className={`px-2.5 py-2 rounded-xl font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
+                printerConfig.printer
+                  ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30 border border-emerald-400/30'
+                  : 'bg-white/10 hover:bg-white/20 text-white'
+              }`}
+              title="Detect & configure receipt printer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span className="max-w-[130px] truncate">
+                {printerConfig.printer ? printerConfig.printer.name : 'Detect Printer'}
+              </span>
+            </button>
             {!isStandalone && (
               <button onClick={handleInstallPosPwa} className="hidden md:inline-flex px-3 py-2 rounded-xl bg-brand-blue hover:bg-brand-blue-dark font-bold items-center gap-1.5 whitespace-nowrap">
                 <Download className="w-3.5 h-3.5" /> Install POS
@@ -936,45 +1138,31 @@ export default function PosPage() {
         </button>
       </div>
 
-      {/* Keyboard Shortcuts (Desktop Only) & Feedback Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 px-1 no-print">
-        <div className="hidden lg:flex flex-wrap items-center gap-2">
+      {/* Keyboard Shortcuts (Desktop Only) */}
+      <div className="hidden lg:flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 px-1 no-print">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F2 / Alt+S Search</span>
           <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F4 / Alt+H Hold</span>
           <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F8 / Alt+P Pay</span>
           <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">F9 / Alt+B Scan</span>
           <span className="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">Esc Close</span>
         </div>
-        {msg && (
-          <div
-            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 w-full lg:w-auto ${
-              msg.tone === 'error'
-                ? 'bg-rose-50 border-rose-300 text-rose-800'
-                : msg.tone === 'ok'
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                  : 'bg-amber-50 border-amber-300 text-amber-900'
-            }`}
-          >
-            <span>{msg.text}</span>
-            <button type="button" onClick={() => setMsg(null)} className="opacity-60 hover:opacity-100"><X className="w-3.5 h-3.5" /></button>
-          </div>
-        )}
       </div>
 
       {/* Main Counter Grid */}
-      <div className="grid lg:grid-cols-12 gap-4 no-print">
+      <div className="grid lg:grid-cols-12 gap-3 items-start no-print">
         {/* Left: Barcode + Instant Search + Category Filters + Product Grid */}
-        <div className={`lg:col-span-6 min-w-0 space-y-3 ${mobileTab === 'bill' ? 'hidden lg:block' : 'block'}`}>
-          <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-2.5">
-            <div className="grid sm:grid-cols-2 gap-2.5">
+        <div className={`lg:col-span-6 min-w-0 space-y-2.5 ${mobileTab === 'bill' ? 'hidden lg:block' : 'block'}`}>
+          <div className="bg-white rounded-2xl border border-slate-200 p-2.5 space-y-2">
+            <div className="grid sm:grid-cols-2 gap-2">
               <form onSubmit={handleBarcodeScan} className="relative">
                 <Barcode className="w-4 h-4 text-brand-green absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   ref={barcodeRef}
                   value={barcode}
                   onChange={(e) => setBarcode(e.target.value)}
-                  placeholder="Scan Barcode / SKU + Enter (F9)"
-                  className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-emerald-50/70 border border-brand-green/30 text-sm font-mono focus:outline-none focus:border-brand-green"
+                  placeholder="Scan barcode / SKU (F9)"
+                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-emerald-50/70 border border-brand-green/30 text-xs font-mono focus:outline-none focus:border-brand-green"
                 />
               </form>
               <div className="relative">
@@ -984,7 +1172,7 @@ export default function PosPage() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search name, brand, SKU (F2)..."
-                  className="w-full pl-9 pr-8 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:bg-white focus:border-brand-green focus:outline-none"
+                  className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:bg-white focus:border-brand-green focus:outline-none"
                 />
                 {search && (
                   <button type="button" onClick={() => setSearch('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
@@ -1129,7 +1317,7 @@ export default function PosPage() {
         </div>
 
         {/* Right: Smooth Counter Billing Panel */}
-        <div className={`lg:col-span-6 min-w-0 bg-white rounded-3xl border-2 border-slate-200 p-4 flex flex-col justify-between space-y-3 shadow-sm ${mobileTab === 'catalog' ? 'hidden lg:flex' : 'flex'}`}>
+        <div className={`lg:col-span-6 min-w-0 bg-white rounded-3xl border-2 border-slate-200 p-3.5 flex flex-col justify-between space-y-2.5 shadow-sm lg:sticky lg:top-3 lg:max-h-[calc(100vh-145px)] lg:overflow-y-auto ${mobileTab === 'catalog' ? 'hidden lg:flex' : 'flex'}`}>
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <h2 className="font-display font-extrabold text-lg text-slate-900 flex items-center gap-2">
@@ -1249,7 +1437,11 @@ export default function PosPage() {
               )}
 
               {customerMatches.length > 0 && !selectedCustomer && (
-                <div className="absolute left-0 right-0 top-full mt-1 bg-white rounded-2xl shadow-xl border border-slate-200 p-1.5 z-30 max-h-48 overflow-y-auto">
+                <div className="absolute left-0 right-0 top-full mt-1 bg-white rounded-2xl shadow-2xl ring-1 ring-slate-200 p-1.5 z-40 max-h-48 overflow-y-auto">
+                  <div className="flex items-center justify-between px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-slate-400 border-b border-slate-100 mb-1">
+                    <span>Matching CRM Customers</span>
+                    <button type="button" onClick={() => setCustomerMatches([])} className="text-slate-400 hover:text-slate-700" title="Dismiss"><X className="w-3 h-3" /></button>
+                  </div>
                   {customerMatches.map((c) => (
                     <button
                       key={c.id}
@@ -1360,11 +1552,11 @@ export default function PosPage() {
                   </div>
                 );
               })}
-              {cart.length === 0 && <p className="text-center text-xs text-slate-400 py-8">Scan a barcode or tap a product to start billing.</p>}
+              {cart.length === 0 && <p className="text-center text-xs text-slate-400 py-5">Scan a barcode or tap a product to start billing.</p>}
             </div>
           </div>
 
-          <div className="border-t border-slate-200 pt-3 space-y-3">
+          <div className="border-t border-slate-200 pt-2.5 space-y-2.5">
             {/* Coupon + Discount + Delivery */}
             <div className="grid grid-cols-3 gap-2 text-xs">
               <div className="col-span-3 sm:col-span-1">
@@ -1516,7 +1708,7 @@ export default function PosPage() {
             )}
 
             {/* Totals Summary */}
-            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3 space-y-1.5">
+            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-2.5 space-y-1">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Gross Subtotal</span>
                 <span className="tabular-nums">{formatINR(grossSubtotal)}</span>
@@ -1545,18 +1737,18 @@ export default function PosPage() {
                   <span className="tabular-nums">- {formatINR(storeCreditApplied)}</span>
                 </div>
               )}
-              <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
-                <span className="text-base font-extrabold text-slate-900">
+              <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between">
+                <span className="text-sm font-extrabold text-slate-900">
                   {storeCreditApplied > 0 ? 'BALANCE DUE' : 'GRAND TOTAL'}
                 </span>
-                <span className="text-3xl font-extrabold text-brand-green tabular-nums">{formatINR(amountDueAfterCredit)}</span>
+                <span className="text-2xl font-extrabold text-brand-green tabular-nums">{formatINR(amountDueAfterCredit)}</span>
               </div>
             </div>
 
             <button
               disabled={!cart.length || checkingOut || (hasRxItems && !rxVerified)}
               onClick={handleCheckout}
-              className="w-full py-3.5 rounded-2xl bg-brand-green hover:bg-brand-green-dark disabled:bg-slate-300 text-white font-bold text-sm shadow-lg inline-flex items-center justify-center gap-2 transition"
+              className="w-full py-3 rounded-2xl bg-brand-green hover:bg-brand-green-dark disabled:bg-slate-300 text-white font-bold text-sm shadow-lg inline-flex items-center justify-center gap-2 transition"
             >
               <CreditCard className="w-4 h-4" />
               {checkingOut
@@ -1685,9 +1877,10 @@ export default function PosPage() {
             </div>
             {dash?.recentBills?.length > 0 && (
               <select
-                value=""
+                value={selectedReturnBillId}
                 onChange={(e) => {
                   if (e.target.value) loadBillForReturn(e.target.value);
+                  else setSelectedReturnBillId('');
                 }}
                 className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50"
               >
@@ -1797,10 +1990,162 @@ export default function PosPage() {
         </div>
       )}
 
+      {/* Client-Side Printer Auto-Detection & Configuration Modal */}
+      {showPrinterModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4 no-print">
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 max-w-md w-full space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
+                <Printer className="w-4 h-4 text-brand-green" /> Receipt Printer Setup
+              </h3>
+              <button type="button" onClick={() => setShowPrinterModal(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[10px] font-bold uppercase text-slate-400">Active Printer</div>
+                <div className="font-bold text-slate-900 truncate">
+                  {printerConfig.printer ? printerConfig.printer.name : 'No printer detected yet'}
+                </div>
+                {printerConfig.printer?.status && (
+                  <div className="text-[11px] text-emerald-700 font-medium">{printerConfig.printer.status}</div>
+                )}
+              </div>
+              {printerConfig.printer && (
+                <button
+                  type="button"
+                  onClick={() => updatePrinterConfig({ printer: null })}
+                  className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px] text-slate-600 hover:text-rose-600"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={handleDetectMyPrinter}
+                disabled={detectingPrinter}
+                className="w-full py-2.5 px-4 rounded-xl bg-brand-green hover:bg-brand-green-dark disabled:opacity-50 text-white font-bold text-xs inline-flex items-center justify-center gap-2 shadow-sm"
+              >
+                <Printer className="w-4 h-4" />
+                {detectingPrinter ? 'Detecting Printer...' : 'Detect My Printer'}
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleDetectSerialPrinter}
+                  disabled={detectingPrinter || !isWebSerialSupported()}
+                  className="py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 font-semibold text-slate-700"
+                >
+                  Pair Bluetooth / Serial
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fallback: DetectedPrinter = {
+                      id: 'system:browser-default',
+                      name: 'System Default Printer (Browser)',
+                      transport: 'system',
+                      isDefault: true,
+                      status: 'Ready via Browser Print',
+                    };
+                    setDetectedPrinters((prev) => [fallback, ...prev.filter((p) => p.id !== fallback.id)]);
+                    updatePrinterConfig({ printer: fallback });
+                    showToast('Using System Default Printer.', 'ok');
+                  }}
+                  className="py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 font-semibold text-slate-700"
+                >
+                  Use System Printer
+                </button>
+              </div>
+            </div>
+
+            {detectedPrinters.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold text-slate-600">Detected Printers</div>
+                <div className="space-y-1 max-h-32 overflow-y-auto">
+                  {detectedPrinters.map((p) => {
+                    const isSelected = printerConfig.printer?.id === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => updatePrinterConfig({ printer: p })}
+                        className={`w-full text-left px-3 py-2 rounded-xl border flex items-center justify-between transition ${
+                          isSelected ? 'bg-emerald-50 border-brand-green text-slate-900' : 'bg-white border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold truncate">{p.name}</div>
+                          <div className="text-[10px] text-slate-500 uppercase">{p.transport} • {p.status || 'Ready'}</div>
+                        </div>
+                        {isSelected && <CheckCircle2 className="w-4 h-4 text-brand-green shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+              <div>
+                <div className="text-[11px] font-bold text-slate-600 mb-1">Paper Size</div>
+                <div className="flex gap-1">
+                  {(['80mm', '58mm', 'a4'] as PaperWidth[]).map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => updatePrinterConfig({ paperWidth: w })}
+                      className={`flex-1 py-1.5 rounded-lg font-bold uppercase text-[10px] border ${
+                        printerConfig.paperWidth === w
+                          ? 'bg-brand-ink text-white border-brand-ink'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      {w}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer self-end">
+                <span className="font-semibold text-slate-700 text-[11px]">Auto-Print on Sale</span>
+                <input
+                  type="checkbox"
+                  checked={printerConfig.autoPrint}
+                  onChange={(e) => updatePrinterConfig({ autoPrint: e.target.checked })}
+                />
+              </label>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleTestPrint}
+                disabled={printingReceipt}
+                className="flex-1 py-2.5 rounded-xl bg-brand-ink text-white font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <Printer className="w-3.5 h-3.5" /> Test Print
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPrinterModal(false)}
+                className="flex-1 py-2.5 rounded-xl border border-slate-200 font-bold text-slate-700"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Printable 80mm Thermal / A4 Receipt + WhatsApp Share */}
       {receipt && (
         <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4 pos-print-modal">
-          <div className="bg-white rounded-2xl p-6 max-w-sm w-full space-y-3 text-xs font-mono pos-receipt-print">
+          <div className={`bg-white rounded-2xl p-6 w-full space-y-3 text-xs font-mono pos-receipt-print ${printerConfig.paperWidth === '58mm' ? 'max-w-[260px]' : printerConfig.paperWidth === 'a4' ? 'max-w-lg' : 'max-w-sm'}`}>
             <div className="text-center border-b border-dashed border-slate-300 pb-3">
               <div className="font-bold text-sm">{receipt.store?.store_name || "Dr. Venky's Pet Store"}</div>
               <div>{receipt.store?.address_line1 || 'Sun City, Hydershakote, Hyderabad'}</div>
@@ -1814,11 +2159,12 @@ export default function PosPage() {
                 </div>
               )}
             </div>
-            <div className="space-y-1 border-b border-dashed border-slate-300 pb-2">
+            <div className="space-y-1.5 border-b border-dashed border-slate-300 pb-2">
               {receipt.items?.map((it: any, idx: number) => (
-                <div key={idx} className="flex justify-between">
-                  <span className="truncate pr-2">{it.productName} x{it.quantity}</span>
-                  <span>{formatINR(it.lineTotal)}</span>
+                <div key={idx} className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 flex-1 break-words">{it.productName}</span>
+                  <span className="shrink-0 text-slate-500">×{it.quantity}</span>
+                  <span className="shrink-0 font-semibold tabular-nums">{formatINR(it.lineTotal)}</span>
                 </div>
               ))}
             </div>
@@ -1858,8 +2204,8 @@ export default function PosPage() {
             )}
             <div className="text-center text-[10px] text-slate-500">Thank you for shopping at Dr. Venky&apos;s Pet Store!</div>
             <div className="grid grid-cols-3 gap-2 pt-2 no-print">
-              <button onClick={() => window.print()} className="py-2 rounded-xl bg-brand-ink text-white font-sans font-bold inline-flex items-center justify-center gap-1">
-                <Printer className="w-3.5 h-3.5" /> Print
+              <button onClick={() => handlePrintReceipt(receipt)} disabled={printingReceipt} className="py-2 rounded-xl bg-brand-ink text-white font-sans font-bold inline-flex items-center justify-center gap-1 disabled:opacity-50">
+                <Printer className="w-3.5 h-3.5" /> {printingReceipt ? 'Printing...' : 'Print'}
               </button>
               <button onClick={() => sendWhatsAppReceipt(receipt)} className="py-2 rounded-xl bg-[#25D366] text-white font-sans font-bold inline-flex items-center justify-center gap-1">
                 <MessageCircle className="w-3.5 h-3.5" /> WhatsApp

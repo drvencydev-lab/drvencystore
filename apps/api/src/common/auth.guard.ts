@@ -3,11 +3,13 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
+  Optional,
   SetMetadata,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
+import { DatabaseService } from '../database/database.service';
 
 export const ROLES_KEY = 'roles';
 export const Roles = (...roles: string[]) => SetMetadata(ROLES_KEY, roles);
@@ -22,24 +24,48 @@ export interface AuthUser {
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    @Optional() private readonly db?: DatabaseService,
+  ) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest();
     const authHeader: string | undefined = req.headers['authorization'];
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       throw new UnauthorizedException('Missing or invalid Authorization header');
     }
     const token = authHeader.slice(7);
+    let payload: AuthUser;
     try {
-      const payload = this.jwtService.verify<AuthUser>(token, {
+      payload = this.jwtService.verify<AuthUser>(token, {
         secret: process.env.JWT_SECRET || 'drvenkys-dev-jwt-secret-change-in-prod',
       });
-      req.user = payload;
-      return true;
     } catch {
       throw new UnauthorizedException('Invalid or expired token');
     }
+
+    // Reconcile JWT user ID against the active database instance (prevents FK 500s
+    // after serverless cold starts where embedded PGlite re-seeds UUIDs).
+    if (this.db) {
+      const { rows } = await this.db.query<{ id: string; is_active: boolean }>(
+        `SELECT id, is_active FROM users
+         WHERE id::text = $1 OR ($2 <> '' AND LOWER(email) = LOWER($2))
+         ORDER BY CASE WHEN id::text = $1 THEN 0 ELSE 1 END
+         LIMIT 1`,
+        [payload.sub || '', payload.email || ''],
+      );
+      if (!rows[0]) {
+        throw new UnauthorizedException('Session expired. Please sign in again.');
+      }
+      if (!rows[0].is_active) {
+        throw new UnauthorizedException('Account is inactive');
+      }
+      payload = { ...payload, sub: rows[0].id };
+    }
+
+    req.user = payload;
+    return true;
   }
 }
 

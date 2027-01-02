@@ -63,7 +63,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="font-sans antialiased bg-[#F8FAFC] text-slate-900 min-h-screen flex flex-col selection:bg-brand-green/15 selection:text-brand-green-dark" suppressHydrationWarning>
         <StoreProvider>
           <AppShell>{children}</AppShell>
-          <Toaster richColors position="top-right" closeButton />
+          <Toaster richColors position="bottom-right" closeButton />
         </StoreProvider>
       </body>
     </html>

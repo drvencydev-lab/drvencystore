@@ -13,7 +13,11 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { DatabaseService } from '../../database/database.service';
+
+const execFileAsync = promisify(execFile);
 import { RealtimeService } from '../../common/realtime.module';
 import { JwtAuthGuard, Roles, RolesGuard } from '../../common/auth.guard';
 
@@ -26,6 +30,64 @@ export class PosController {
     private readonly db: DatabaseService,
     private readonly realtime: RealtimeService,
   ) {}
+
+  @Roles('super_admin', 'business_owner', 'store_manager', 'cashier', 'accountant')
+  @Get('printers')
+  async detectSystemPrinters() {
+    if (process.env.VERCEL) {
+      return { supported: false, defaultPrinter: null, printers: [] };
+    }
+    try {
+      if (process.platform === 'win32') {
+        const { stdout } = await execFileAsync(
+          'powershell',
+          ['-NoProfile', '-Command', 'Get-Printer | Select-Object Name,Default,PrinterStatus | ConvertTo-Json'],
+          { timeout: 4000 },
+        );
+        const parsed = stdout.trim() ? JSON.parse(stdout) : [];
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        const printers = list
+          .filter((p: any) => p?.Name)
+          .map((p: any) => ({
+            id: `system:${p.Name}`,
+            name: String(p.Name),
+            transport: 'system',
+            isDefault: Boolean(p.Default),
+            status: String(p.PrinterStatus || 'Ready'),
+          }));
+        const def = printers.find((p: any) => p.isDefault)?.name || printers[0]?.name || null;
+        return { supported: true, defaultPrinter: def, printers };
+      }
+
+      const { stdout } = await execFileAsync('lpstat', ['-p', '-d'], { timeout: 4000 });
+      const lines = stdout.split(/\r?\n/);
+      let defaultPrinter: string | null = null;
+      const printers: Array<{ id: string; name: string; transport: 'system'; isDefault: boolean; status: string }> = [];
+      for (const line of lines) {
+        const defMatch = line.match(/system default destination:\s*(.+)$/i);
+        if (defMatch) {
+          defaultPrinter = defMatch[1].trim();
+          continue;
+        }
+        const pMatch = line.match(/^printer\s+(\S+)\s+(.+)$/i);
+        if (pMatch) {
+          printers.push({
+            id: `system:${pMatch[1]}`,
+            name: pMatch[1],
+            transport: 'system',
+            isDefault: false,
+            status: pMatch[2].replace(/\.$/, '').trim(),
+          });
+        }
+      }
+      for (const p of printers) {
+        if (defaultPrinter && p.name === defaultPrinter) p.isDefault = true;
+      }
+      return { supported: true, defaultPrinter, printers };
+    } catch {
+      return { supported: false, defaultPrinter: null, printers: [] };
+    }
+  }
 
   @Roles('super_admin', 'business_owner', 'store_manager', 'cashier', 'accountant')
   @Get('dashboard')
@@ -216,24 +278,27 @@ export class PosController {
     if (!amt || amt <= 0) throw new BadRequestException('Positive amount required');
 
     return this.db.transaction(async (tx) => {
+      const shiftCheck = await tx.query<{ id: string }>(`SELECT id FROM pos_shifts WHERE id::text = $1 LIMIT 1`, [shiftId]);
+      if (!shiftCheck.rows[0]) throw new NotFoundException('Shift not found');
+      const resolvedShiftId = shiftCheck.rows[0].id;
       await tx.query(
         `INSERT INTO pos_cash_movements (shift_id, movement_type, amount, reason, actor_id) VALUES ($1,$2,$3,$4,$5)`,
-        [shiftId, body.movementType, amt, body.reason || 'Counter cash movement', req.user.sub],
+        [resolvedShiftId, body.movementType, amt, body.reason || 'Counter cash movement', req.user.sub],
       );
       if (body.movementType === 'expense') {
         await tx.query(
           `UPDATE pos_shifts SET cash_expenses = cash_expenses + $2, expected_cash = expected_cash - $2 WHERE id = $1`,
-          [shiftId, amt],
+          [resolvedShiftId, amt],
         );
       } else if (body.movementType === 'withdrawal') {
         await tx.query(
           `UPDATE pos_shifts SET cash_withdrawals = cash_withdrawals + $2, expected_cash = expected_cash - $2 WHERE id = $1`,
-          [shiftId, amt],
+          [resolvedShiftId, amt],
         );
       } else {
-        await tx.query(`UPDATE pos_shifts SET expected_cash = expected_cash + $2 WHERE id = $1`, [shiftId, amt]);
+        await tx.query(`UPDATE pos_shifts SET expected_cash = expected_cash + $2 WHERE id = $1`, [resolvedShiftId, amt]);
       }
-      const { rows } = await tx.query(`SELECT * FROM pos_shifts WHERE id = $1`, [shiftId]);
+      const { rows } = await tx.query(`SELECT * FROM pos_shifts WHERE id = $1`, [resolvedShiftId]);
       return { shift: rows[0] };
     });
   }
@@ -273,10 +338,20 @@ export class PosController {
   @Roles('super_admin', 'business_owner', 'store_manager', 'cashier')
   @Post('held-bills')
   async holdBill(@Req() req: any, @Body() body: { label: string; shiftId?: string; customerId?: string; payload: any }) {
+    let shiftId: string | null = body.shiftId || null;
+    if (shiftId) {
+      const s = await this.db.query<{ id: string }>(`SELECT id FROM pos_shifts WHERE id::text = $1 LIMIT 1`, [shiftId]);
+      shiftId = s.rows[0]?.id || null;
+    }
+    let customerId: string | null = body.customerId || null;
+    if (customerId) {
+      const c = await this.db.query<{ id: string }>(`SELECT id FROM customers WHERE id::text = $1 LIMIT 1`, [customerId]);
+      customerId = c.rows[0]?.id || null;
+    }
     const { rows } = await this.db.query(
       `INSERT INTO pos_held_bills (shift_id, cashier_id, customer_id, label, payload)
        VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [body.shiftId || null, req.user.sub, body.customerId || null, body.label || `Hold-${Date.now()}`, JSON.stringify(body.payload)],
+      [shiftId, req.user.sub, customerId, body.label || `Hold-${Date.now()}`, JSON.stringify(body.payload)],
     );
     return { heldBill: rows[0] };
   }
@@ -324,8 +399,36 @@ export class PosController {
       const settings = settingsRes.rows[0];
       const taxEnabled = Boolean(settings?.tax_registration_enabled);
 
-      // Resolve or create customer if phone provided
-      let customerId = body.customerId || null;
+      // Resolve actor user ID safely (handles stale JWTs if guard was bypassed in tests)
+      let actorId: string | null = req.user?.sub || null;
+      if (actorId || req.user?.email) {
+        const uRes = await tx.query<{ id: string }>(
+          `SELECT id FROM users WHERE id::text = $1 OR ($2 <> '' AND LOWER(email) = LOWER($2))
+           ORDER BY CASE WHEN id::text = $1 THEN 0 ELSE 1 END LIMIT 1`,
+          [actorId || '', req.user?.email || ''],
+        );
+        actorId = uRes.rows[0]?.id || null;
+      }
+
+      // Resolve shiftId safely so stale shift UUIDs never break checkout
+      let resolvedShiftId: string | null = body.shiftId || null;
+      if (resolvedShiftId) {
+        const shRes = await tx.query<{ id: string }>(
+          `SELECT id FROM pos_shifts WHERE id::text = $1 AND status = 'open' LIMIT 1`,
+          [resolvedShiftId],
+        );
+        resolvedShiftId = shRes.rows[0]?.id || null;
+      }
+
+      // Resolve or create customer if phone provided (also validate stale customerId)
+      let customerId: string | null = body.customerId || null;
+      if (customerId) {
+        const existingCust = await tx.query<{ id: string }>(
+          `SELECT id FROM customers WHERE id::text = $1 LIMIT 1`,
+          [customerId],
+        );
+        customerId = existingCust.rows[0]?.id || null;
+      }
       if (!customerId && body.customerPhone) {
         const cRes = await tx.query<{ id: string }>(
           `INSERT INTO customers (full_name, phone) VALUES ($1,$2)
@@ -411,7 +514,7 @@ export class PosController {
         // Atomic FEFO stock deduction
         const okRes = await tx.query<{ ok: boolean }>(
           `SELECT commit_stock_fefo($1, $2, 'sale_pos', 'pos_order', $3, $4, FALSE) AS ok`,
-          [v.id, qty, orderNumber, req.user.sub],
+          [v.id, qty, orderNumber, actorId],
         );
         if (!okRes.rows[0]?.ok) {
           throw new BadRequestException(`Insufficient stock for ${v.product_name}`);
@@ -493,6 +596,16 @@ export class PosController {
       const billDiscount = Number((manualBillDiscount + couponDiscount).toFixed(2));
       const deliveryCharge = Number(body.deliveryCharge || 0);
       const totalAmount = Math.max(0, Number((subtotal + exclusiveTax - billDiscount + deliveryCharge).toFixed(2)));
+      const allowedMethods = new Set(['cash', 'upi', 'debit_card', 'credit_card', 'store_credit']);
+      for (const p of body.payments) {
+        if (!allowedMethods.has(p.method)) {
+          throw new BadRequestException(`Unsupported payment method: ${p.method}`);
+        }
+        const amt = Number(p.amount);
+        if (!Number.isFinite(amt) || amt < 0) {
+          throw new BadRequestException('Payment amount must be a valid non-negative number');
+        }
+      }
       const paidTotal = body.payments.reduce((acc, p) => acc + Number(p.amount), 0);
       if (paidTotal + 0.01 < totalAmount) {
         throw new BadRequestException(`Paid amount (${paidTotal}) is less than total (${totalAmount})`);
@@ -539,8 +652,8 @@ export class PosController {
           invoiceNumber,
           body.idempotencyKey || null,
           customerId,
-          req.user.sub,
-          body.shiftId || null,
+          actorId,
+          resolvedShiftId,
           subtotal,
           billDiscount,
           appliedCouponCode,
@@ -572,7 +685,7 @@ export class PosController {
         else if (pay.method === 'debit_card' || pay.method === 'credit_card') cardAmt += Number(pay.amount);
       }
 
-      if (body.shiftId) {
+      if (resolvedShiftId) {
         await tx.query(
           `UPDATE pos_shifts SET
              cash_sales = cash_sales + $2,
@@ -580,7 +693,7 @@ export class PosController {
              card_sales = card_sales + $4,
              expected_cash = expected_cash + $2
            WHERE id = $1`,
-          [body.shiftId, cashAmt, upiAmt, cardAmt],
+          [resolvedShiftId, cashAmt, upiAmt, cardAmt],
         );
       }
 
@@ -594,7 +707,7 @@ export class PosController {
       await tx.query(
         `INSERT INTO audit_logs (actor_id, actor_role, action, entity_type, entity_id, new_values)
          VALUES ($1,$2,'pos_checkout','order',$3,$4)`,
-        [req.user.sub, req.user.roles[0], order.id, JSON.stringify({ invoiceNumber, totalAmount })],
+        [actorId, req.user.roles?.[0] || 'staff', order.id, JSON.stringify({ invoiceNumber, totalAmount })],
       );
 
       this.realtime.emit('pos_sale', { invoiceNumber, totalAmount, cashier: req.user.fullName });
