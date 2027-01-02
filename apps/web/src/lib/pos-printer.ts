@@ -18,6 +18,7 @@ export interface SavedPrinterConfig {
   printer: DetectedPrinter | null;
   paperWidth: PaperWidth;
   autoPrint: boolean;
+  autoOpenDrawer: boolean;
 }
 
 const STORAGE_KEY = 'drvenky_pos_printer_v1';
@@ -43,19 +44,20 @@ let activeSerialPort: any = null;
 
 export function loadPrinterConfig(): SavedPrinterConfig {
   if (typeof window === 'undefined') {
-    return { printer: null, paperWidth: '80mm', autoPrint: false };
+    return { printer: null, paperWidth: '80mm', autoPrint: false, autoOpenDrawer: true };
   }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { printer: null, paperWidth: '80mm', autoPrint: false };
+    if (!raw) return { printer: null, paperWidth: '80mm', autoPrint: false, autoOpenDrawer: true };
     const parsed = JSON.parse(raw);
     return {
       printer: parsed.printer || null,
       paperWidth: parsed.paperWidth === '58mm' || parsed.paperWidth === 'a4' ? parsed.paperWidth : '80mm',
       autoPrint: Boolean(parsed.autoPrint),
+      autoOpenDrawer: parsed.autoOpenDrawer !== false,
     };
   } catch {
-    return { printer: null, paperWidth: '80mm', autoPrint: false };
+    return { printer: null, paperWidth: '80mm', autoPrint: false, autoOpenDrawer: true };
   }
 }
 
@@ -225,6 +227,9 @@ export function buildEscPosReceipt(receipt: any, paperWidth: PaperWidth = '80mm'
     pushText(sep);
     for (const p of receipt.payments) {
       pushText(padLine(`Paid (${String(p.method || '').replace('_', ' ').toUpperCase()})`, money(p.amount), cols));
+      if (p.reference) {
+        pushText(`  Ref: ${String(p.reference).slice(0, cols - 7)}`);
+      }
     }
   }
 
@@ -243,6 +248,20 @@ export function buildEscPosReceipt(receipt: any, paperWidth: PaperWidth = '80mm'
     offset += c.length;
   }
   return out;
+}
+
+/**
+ * Standard ESC/POS RJ11 cash-drawer kick pulse (ESC p 0 25 250).
+ */
+export function buildCashDrawerKick(): Uint8Array {
+  return new Uint8Array([0x1b, 0x70, 0x00, 0x19, 0xfa]);
+}
+
+export async function openCashDrawer(transport: PrinterTransport): Promise<boolean> {
+  if (transport !== 'webusb' && transport !== 'webserial') {
+    throw new Error('Cash drawer kick requires a connected USB or Serial thermal printer.');
+  }
+  return printRawEscPos(buildCashDrawerKick(), transport);
 }
 
 export async function printRawEscPos(data: Uint8Array, transport: PrinterTransport): Promise<boolean> {

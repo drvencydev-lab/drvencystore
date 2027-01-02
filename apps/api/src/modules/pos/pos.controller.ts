@@ -378,7 +378,7 @@ export class PosController {
       discountAmount?: number;
       couponCode?: string;
       deliveryCharge?: number;
-      payments: Array<{ method: 'cash' | 'upi' | 'debit_card' | 'credit_card' | 'store_credit'; amount: number }>;
+      payments: Array<{ method: 'cash' | 'upi' | 'debit_card' | 'credit_card' | 'store_credit'; amount: number; reference?: string }>;
       notes?: string;
       prescriptionVerified?: boolean;
       prescriptionRef?: string;
@@ -675,10 +675,11 @@ export class PosController {
 
       let cashAmt = 0, upiAmt = 0, cardAmt = 0;
       for (const pay of body.payments) {
+        const refVal = pay.reference ? String(pay.reference).trim().slice(0, 120) : null;
         await tx.query(
-          `INSERT INTO order_payments (order_id, method, amount, status, verified_server_side)
-           VALUES ($1,$2,$3,'captured',TRUE)`,
-          [order.id, pay.method, Number(pay.amount)],
+          `INSERT INTO order_payments (order_id, method, amount, status, gateway_payment_id, verified_server_side)
+           VALUES ($1,$2,$3,'captured',$4,TRUE)`,
+          [order.id, pay.method, Number(pay.amount), refVal],
         );
         if (pay.method === 'cash') cashAmt += Number(pay.amount);
         else if (pay.method === 'upi') upiAmt += Number(pay.amount);
@@ -740,7 +741,7 @@ export class PosController {
          FROM order_items WHERE order_id = $1`,
         [id],
       ),
-      this.db.query(`SELECT method, amount, status FROM order_payments WHERE order_id = $1`, [id]),
+      this.db.query(`SELECT method, amount, status, gateway_payment_id AS reference FROM order_payments WHERE order_id = $1`, [id]),
       this.db.query(`SELECT store_name, address_line1, phone, tax_registration_number FROM store_settings LIMIT 1`),
     ]);
     if (!oRes.rows[0]) throw new NotFoundException('Bill not found');

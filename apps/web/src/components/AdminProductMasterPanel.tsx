@@ -14,6 +14,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -151,6 +152,9 @@ export function AdminProductMasterPanel({
   const [mrp, setMrp] = useState('');
   const [posPrice, setPosPrice] = useState('');
   const [websitePrice, setWebsitePrice] = useState('');
+  const [openingStock, setOpeningStock] = useState('10');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [clearingSamples, setClearingSamples] = useState(false);
   const [hsnCode, setHsnCode] = useState('');
   const [gstRate, setGstRate] = useState('');
   const [prescriptionCheck, setPrescriptionCheck] = useState('Not Required');
@@ -271,6 +275,7 @@ export function AdminProductMasterPanel({
           mrp: mrp ? Number(mrp) : 0,
           posPrice: posPrice ? Number(posPrice) : undefined,
           websitePrice: websitePrice ? Number(websitePrice) : undefined,
+          stockOnHand: openingStock !== '' ? Math.max(0, Number(openingStock) || 0) : 0,
           hsnCode: hsnCode.trim() || undefined,
           gstRate: gstRate ? Number(gstRate) : undefined,
           prescriptionCheck,
@@ -296,15 +301,69 @@ export function AdminProductMasterPanel({
           shelfStorageNotes: shelfStorageNotes.trim() || undefined,
         }),
       });
-      onStatus(`Saved SKU ${sku.trim()} (${autoLeafId}).`);
+      onStatus(`Saved SKU ${sku.trim()} (${autoLeafId}) with ${Number(openingStock || 0)} opening units.`);
+      toast.success(`Added ${name.trim()} (${sku.trim()})`);
       setSku('');
       setBarcode('');
       setName('');
+      setOpeningStock('10');
       onRefresh();
     } catch (err: any) {
       setFormErr(err.message || 'Could not save product');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const sampleProductsCount = useMemo(
+    () => products.filter((p) => /^DV-10(0[1-9]|1[0-5])$/.test(String(p.sku || ''))).length,
+    [products],
+  );
+
+  const handleDeleteProduct = async (p: any) => {
+    if (deletingId) return;
+    if (typeof window !== 'undefined' && !window.confirm(`Remove "${p.name}" (${p.sku}) from Catalog, Website, and POS?`)) {
+      return;
+    }
+    setDeletingId(p.id);
+    try {
+      const res = await apiFetch(`/api/v1/catalog/products/${p.id}`, { method: 'DELETE', token });
+      const msg =
+        res?.mode === 'deleted'
+          ? `Deleted ${p.name} (${p.sku}) permanently.`
+          : `Removed ${p.name} (${p.sku}) from POS & Storefront (archived to preserve past order invoices).`;
+      toast.success(msg);
+      onStatus(msg);
+      if (editingProd?.id === p.id) setEditingProd(null);
+      onRefresh();
+    } catch (err: any) {
+      toast.error(err.message || 'Could not remove product');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleClearSampleProducts = async () => {
+    if (clearingSamples || sampleProductsCount === 0) return;
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        `Remove all ${sampleProductsCount} pre-loaded sample/dummy products (DV-1001..DV-1015) from Catalog, Storefront, and POS? Your own added products will remain untouched.`,
+      )
+    ) {
+      return;
+    }
+    setClearingSamples(true);
+    try {
+      const res = await apiFetch('/api/v1/catalog/products/clear-samples', { method: 'POST', token });
+      const msg = `Cleared ${res.total} sample products (${res.deleted} deleted, ${res.archived} archived).`;
+      toast.success(msg);
+      onStatus(msg);
+      onRefresh();
+    } catch (err: any) {
+      toast.error(err.message || 'Could not clear sample products');
+    } finally {
+      setClearingSamples(false);
     }
   };
 
@@ -497,6 +556,18 @@ export function AdminProductMasterPanel({
           >
             <FileSpreadsheet className="w-3.5 h-3.5" /> Export All CSV
           </a>
+          {sampleProductsCount > 0 && (
+            <button
+              type="button"
+              disabled={clearingSamples}
+              onClick={handleClearSampleProducts}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 text-xs font-bold transition disabled:opacity-50"
+              title="Remove all pre-seeded dummy sample products (DV-1001 to DV-1015)"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              {clearingSamples ? 'Clearing...' : `Clear Dummy (${sampleProductsCount})`}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -658,6 +729,10 @@ export function AdminProductMasterPanel({
               <div>
                 <label className="font-semibold block mb-1">Website Price (₹)</label>
                 <input type="number" step="any" value={websitePrice} onChange={(e) => setWebsitePrice(e.target.value)} placeholder={mrp || 'Same as MRP'} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Opening Stock (Units)</label>
+                <input type="number" min={0} value={openingStock} onChange={(e) => setOpeningStock(e.target.value)} placeholder="10" className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/40 font-semibold" />
               </div>
               <div>
                 <label className="font-semibold block mb-1">Prescription Check</label>
@@ -934,13 +1009,24 @@ export function AdminProductMasterPanel({
                       </span>
                     </td>
                     <td className="p-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => openEditDrawer(p)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-900 hover:bg-slate-900 hover:text-white text-slate-700 text-[11px] font-semibold transition"
-                      >
-                        <Pencil className="w-3 h-3" /> Edit
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditDrawer(p)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-900 hover:bg-slate-900 hover:text-white text-slate-700 text-[11px] font-semibold transition"
+                        >
+                          <Pencil className="w-3 h-3" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingId === p.id}
+                          onClick={() => handleDeleteProduct(p)}
+                          title="Remove product from Catalog, Website & POS"
+                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 text-[11px] font-semibold transition disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                   );

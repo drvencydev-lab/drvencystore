@@ -5,6 +5,7 @@ import { StaffLoginForm } from '@/components/StaffLoginForm';
 import {
   AlertTriangle,
   Barcode,
+  Camera,
   CheckCircle2,
   CloudOff,
   CreditCard,
@@ -46,6 +47,7 @@ import {
   isWebSerialSupported,
   isWebUsbSupported,
   loadPrinterConfig,
+  openCashDrawer,
   PaperWidth,
   printRawEscPos,
   SavedPrinterConfig,
@@ -117,6 +119,7 @@ export default function PosPage() {
   const [splitCash, setSplitCash] = useState(0);
   const [splitUpi, setSplitUpi] = useState(0);
   const [splitCard, setSplitCard] = useState(0);
+  const [payReference, setPayReference] = useState('');
 
   // Modals & Reports
   const [receipt, setReceipt] = useState<any>(null);
@@ -151,11 +154,17 @@ export default function PosPage() {
     printer: null,
     paperWidth: '80mm',
     autoPrint: false,
+    autoOpenDrawer: true,
   });
   const [detectedPrinters, setDetectedPrinters] = useState<DetectedPrinter[]>([]);
   const [showPrinterModal, setShowPrinterModal] = useState(false);
   const [detectingPrinter, setDetectingPrinter] = useState(false);
   const [printingReceipt, setPrintingReceipt] = useState(false);
+
+  // Camera Barcode Scanner
+  const [showCameraScanner, setShowCameraScanner] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const videoRef = useRef<HTMLVideoElement>(null);
 
   const barcodeRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -318,6 +327,7 @@ export default function PosPage() {
         setShiftModal(null);
         setShowPwaHelp(false);
         setShowPrinterModal(false);
+        setShowCameraScanner(false);
         setShiftReport(null);
         setCustomerMatches([]);
       }
@@ -325,6 +335,79 @@ export default function PosPage() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // Camera Barcode Scanner lifecycle
+  useEffect(() => {
+    if (!showCameraScanner) return;
+    let active = true;
+    let stream: MediaStream | null = null;
+    let rafId = 0;
+
+    const startScanner = async () => {
+      setCameraError('');
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        setCameraError('Camera access is not supported in this browser or requires HTTPS.');
+        return;
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+        if (!active) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play();
+        }
+        const DetectorCtor = (window as any).BarcodeDetector;
+        if (!DetectorCtor) {
+          setCameraError('Live barcode decoding requires Chrome/Edge on Android or Desktop. You can still type or scan with a USB scanner.');
+          return;
+        }
+        const detector = new DetectorCtor({
+          formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code'],
+        });
+        const tick = async () => {
+          if (!active || !videoRef.current) return;
+          try {
+            if (videoRef.current.readyState >= 2) {
+              const codes = await detector.detect(videoRef.current);
+              if (codes && codes.length > 0 && codes[0].rawValue) {
+                const codeVal = String(codes[0].rawValue).trim();
+                if (codeVal) {
+                  active = false;
+                  setShowCameraScanner(false);
+                  try {
+                    const res = await apiFetch(`/api/v1/catalog/barcode/${encodeURIComponent(codeVal)}`);
+                    addVariantToCart(res.item, res.item.product_name, res.item.prescription_check);
+                    showToast(`Scanned: ${res.item.product_name} (${codeVal})`, 'ok');
+                  } catch (err: any) {
+                    setBarcode(codeVal);
+                    showToast(err.message || `Barcode ${codeVal} not found`, 'error');
+                  }
+                  return;
+                }
+              }
+            }
+          } catch {}
+          rafId = requestAnimationFrame(tick);
+        };
+        rafId = requestAnimationFrame(tick);
+      } catch (err: any) {
+        setCameraError(err?.message || 'Unable to access camera. Check browser camera permissions.');
+      }
+    };
+
+    startScanner();
+    return () => {
+      active = false;
+      if (rafId) cancelAnimationFrame(rafId);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+    };
+  }, [showCameraScanner]);
 
   const categoryFilters = useMemo(() => {
     const cats = new Map<string, string>();
@@ -364,6 +447,7 @@ export default function PosPage() {
     setSplitCash(0);
     setSplitUpi(0);
     setSplitCard(0);
+    setPayReference('');
     setRxVerified(false);
     setRxRef('');
     setMobileTab('catalog');
@@ -749,6 +833,20 @@ export default function PosPage() {
     }
   };
 
+  const handleOpenCashDrawer = async () => {
+    const active = printerConfig.printer;
+    if (!active || (active.transport !== 'webusb' && active.transport !== 'webserial')) {
+      showToast('Connect a USB or Serial thermal printer first to kick the cash drawer.', 'info');
+      return;
+    }
+    try {
+      await openCashDrawer(active.transport);
+      showToast('Cash drawer opened.', 'ok');
+    } catch (err: any) {
+      showToast(err.message || 'Could not open cash drawer', 'error');
+    }
+  };
+
   const handleCheckout = async () => {
     if (!cart.length || checkingOut) return;
     if (hasRxItems && !rxVerified) {
@@ -757,15 +855,16 @@ export default function PosPage() {
     }
     setMsg(null);
 
-    const payments: Array<{ method: string; amount: number }> = [];
+    const refClean = payReference.trim() || undefined;
+    const payments: Array<{ method: string; amount: number; reference?: string }> = [];
     if (storeCreditApplied > 0) {
       payments.push({ method: 'store_credit', amount: storeCreditApplied });
     }
     if (amountDueAfterCredit > 0) {
       if (payMethod === 'split') {
         if (splitCash > 0) payments.push({ method: 'cash', amount: splitCash });
-        if (splitUpi > 0) payments.push({ method: 'upi', amount: splitUpi });
-        if (splitCard > 0) payments.push({ method: 'debit_card', amount: splitCard });
+        if (splitUpi > 0) payments.push({ method: 'upi', amount: splitUpi, reference: refClean });
+        if (splitCard > 0) payments.push({ method: 'debit_card', amount: splitCard, reference: refClean });
         const splitPaid = splitCash + splitUpi + splitCard;
         if (splitPaid + 0.01 < amountDueAfterCredit) {
           showToast(`Split total (${formatINR(splitPaid)}) is less than Amount Due (${formatINR(amountDueAfterCredit)}).`, 'error');
@@ -776,7 +875,11 @@ export default function PosPage() {
           showToast(`Cash tendered (${formatINR(cashTendered)}) is less than Amount Due (${formatINR(amountDueAfterCredit)}).`, 'error');
           return;
         }
-        payments.push({ method: payMethod, amount: amountDueAfterCredit });
+        payments.push({
+          method: payMethod,
+          amount: amountDueAfterCredit,
+          reference: payMethod !== 'cash' ? refClean : undefined,
+        });
       }
     } else if (payments.length === 0) {
       payments.push({ method: payMethod === 'split' ? 'cash' : payMethod, amount: 0 });
@@ -805,9 +908,18 @@ export default function PosPage() {
         token,
         body: JSON.stringify(payload),
       });
+      const hasCashPayment = payments.some((p) => p.method === 'cash' && Number(p.amount) > 0);
       setReceipt(res);
       resetCurrentBill();
       loadPosData();
+      if (
+        hasCashPayment &&
+        printerConfig.autoOpenDrawer &&
+        printerConfig.printer &&
+        (printerConfig.printer.transport === 'webusb' || printerConfig.printer.transport === 'webserial')
+      ) {
+        openCashDrawer(printerConfig.printer.transport).catch(() => undefined);
+      }
       if (printerConfig.autoPrint) {
         setTimeout(() => {
           handlePrintReceipt(res);
@@ -1162,8 +1274,16 @@ export default function PosPage() {
                   value={barcode}
                   onChange={(e) => setBarcode(e.target.value)}
                   placeholder="Scan barcode / SKU (F9)"
-                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-emerald-50/70 border border-brand-green/30 text-xs font-mono focus:outline-none focus:border-brand-green"
+                  className="w-full pl-9 pr-10 py-2 rounded-xl bg-emerald-50/70 border border-brand-green/30 text-xs font-mono focus:outline-none focus:border-brand-green"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowCameraScanner(true)}
+                  title="Scan barcode with camera"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-brand-green hover:bg-emerald-100 transition"
+                >
+                  <Camera className="w-4 h-4" />
+                </button>
               </form>
               <div className="relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1707,6 +1827,22 @@ export default function PosPage() {
               </div>
             )}
 
+            {/* Optional UPI / Card UTR / Auth Reference for Bank Reconciliation */}
+            {payMethod !== 'cash' && amountDueAfterCredit > 0 && (
+              <div className="flex items-center gap-2 text-xs">
+                <input
+                  value={payReference}
+                  onChange={(e) => setPayReference(e.target.value)}
+                  placeholder={
+                    payMethod === 'upi'
+                      ? 'UPI UTR / Ref # (optional, for reconciliation)'
+                      : 'Card Auth Code / Last 4 / Ref # (optional)'
+                  }
+                  className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-brand-blue focus:outline-none font-mono text-[11px]"
+                />
+              </div>
+            )}
+
             {/* Totals Summary */}
             <div className="rounded-2xl bg-slate-50 border border-slate-200 p-2.5 space-y-1">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
@@ -2091,8 +2227,8 @@ export default function PosPage() {
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
-              <div>
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+              <div className="col-span-2">
                 <div className="text-[11px] font-bold text-slate-600 mb-1">Paper Size</div>
                 <div className="flex gap-1">
                   {(['80mm', '58mm', 'a4'] as PaperWidth[]).map((w) => (
@@ -2111,12 +2247,20 @@ export default function PosPage() {
                   ))}
                 </div>
               </div>
-              <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer self-end">
+              <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
                 <span className="font-semibold text-slate-700 text-[11px]">Auto-Print on Sale</span>
                 <input
                   type="checkbox"
                   checked={printerConfig.autoPrint}
                   onChange={(e) => updatePrinterConfig({ autoPrint: e.target.checked })}
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                <span className="font-semibold text-slate-700 text-[11px]">Auto-Open Drawer</span>
+                <input
+                  type="checkbox"
+                  checked={printerConfig.autoOpenDrawer}
+                  onChange={(e) => updatePrinterConfig({ autoOpenDrawer: e.target.checked })}
                 />
               </label>
             </div>
@@ -2132,12 +2276,53 @@ export default function PosPage() {
               </button>
               <button
                 type="button"
+                onClick={handleOpenCashDrawer}
+                className="flex-1 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 hover:bg-amber-100 font-bold"
+              >
+                Open Drawer
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowPrinterModal(false)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-200 font-bold text-slate-700"
+                className="px-4 py-2.5 rounded-xl border border-slate-200 font-bold text-slate-700"
               >
                 Done
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Camera Barcode Scanner Modal */}
+      {showCameraScanner && (
+        <div className="fixed inset-0 z-50 bg-black/70 grid place-items-center p-4 no-print">
+          <div className="bg-white rounded-3xl p-5 max-w-md w-full space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
+                <Camera className="w-4 h-4 text-brand-green" /> Camera Barcode Scanner
+              </h3>
+              <button type="button" onClick={() => setShowCameraScanner(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-video">
+              <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
+              <div className="pointer-events-none absolute inset-x-8 top-1/2 -translate-y-1/2 h-16 border-2 border-brand-green rounded-xl shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
+            </div>
+            {cameraError ? (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
+                {cameraError}
+              </div>
+            ) : (
+              <p className="text-slate-500 text-center">Point camera at product barcode (EAN-13, UPC, Code-128, or QR) to add automatically.</p>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowCameraScanner(false)}
+              className="w-full py-2.5 rounded-xl border border-slate-200 font-bold text-slate-700"
+            >
+              Close Scanner
+            </button>
           </div>
         </div>
       )}
@@ -2195,9 +2380,14 @@ export default function PosPage() {
             {receipt.payments?.length > 0 && (
               <div className="space-y-0.5 text-[11px] text-slate-600 border-t border-dashed border-slate-300 pt-2">
                 {receipt.payments.map((p: any, idx: number) => (
-                  <div key={idx} className="flex justify-between uppercase">
-                    <span>Paid ({String(p.method || '').replace('_', ' ')})</span>
-                    <span>{formatINR(p.amount)}</span>
+                  <div key={idx} className="space-y-0.5">
+                    <div className="flex justify-between uppercase">
+                      <span>Paid ({String(p.method || '').replace('_', ' ')})</span>
+                      <span>{formatINR(p.amount)}</span>
+                    </div>
+                    {p.reference && (
+                      <div className="text-[10px] text-slate-500">Ref / UTR: {p.reference}</div>
+                    )}
                   </div>
                 ))}
               </div>

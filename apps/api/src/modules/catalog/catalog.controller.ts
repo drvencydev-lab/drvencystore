@@ -15,6 +15,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { DatabaseService } from '../../database/database.service';
+import { RealtimeService } from '../../common/realtime.module';
 import { JwtAuthGuard, Roles, RolesGuard } from '../../common/auth.guard';
 
 function toTextArray(val: any): string[] {
@@ -51,7 +52,10 @@ function normalizeSpecies(tags: string[], fallbackPetType?: string): string[] {
 @ApiTags('Product Catalogue')
 @Controller('api/v1/catalog')
 export class CatalogController {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly realtime: RealtimeService,
+  ) {}
 
   @Get('taxonomy')
   async getTaxonomy() {
@@ -220,14 +224,18 @@ export class CatalogController {
     @Query('limit') limit = '40',
     @Query('offset') offset = '0',
     @Query('includeAll') includeAll?: string,
+    @Query('includeArchived') includeArchived?: string,
   ) {
     const params: any[] = [];
     const conds: string[] = [];
 
     if (includeAll === 'true' || channel === 'all') {
-      // Admin / ERP view sees all records
+      // Admin / ERP view sees all non-archived records unless includeArchived=true
+      if (includeArchived !== 'true') {
+        conds.push(`p.status <> 'archived'`);
+      }
     } else if (channel === 'pos') {
-      conds.push(`p.active_status = TRUE AND p.pos_visible = TRUE`);
+      conds.push(`p.status <> 'archived' AND p.active_status = TRUE AND p.pos_visible = TRUE`);
     } else {
       // Website storefront view enforces verified website visibility
       conds.push(`p.status = 'active' AND p.active_status = TRUE AND p.website_visible = TRUE`);
@@ -751,6 +759,7 @@ export class CatalogController {
         [req.user.sub, req.user.roles[0], product.id, JSON.stringify({ sku, name: body.name, primaryLeafId, websiteVisible, posVisible })],
       );
 
+      this.realtime.emit('stock_update', { action: 'create_product', productId: product.id, sku });
       return { product };
     });
   }
@@ -903,21 +912,73 @@ export class CatalogController {
         ],
       );
 
+      this.realtime.emit('stock_update', { action: 'update_product', productId: id });
       return { product: rows[0] };
     });
+  }
+
+  private async removeProductInternal(id: string): Promise<'deleted' | 'archived'> {
+    const refRes = await this.db.query<{ cnt: number }>(
+      `SELECT (
+         (SELECT COUNT(*) FROM order_items WHERE product_id = $1) +
+         (SELECT COUNT(*) FROM purchase_order_items poi JOIN product_variants pv ON pv.id = poi.variant_id WHERE pv.product_id = $1) +
+         (SELECT COUNT(*) FROM grn_items gi JOIN product_variants pv ON pv.id = gi.variant_id WHERE pv.product_id = $1) +
+         (SELECT COUNT(*) FROM opening_stock_entries ose JOIN product_variants pv ON pv.id = ose.variant_id WHERE pv.product_id = $1)
+       )::int AS cnt`,
+      [id],
+    );
+    if (Number(refRes.rows[0]?.cnt || 0) === 0) {
+      await this.db.query(`DELETE FROM products WHERE id = $1`, [id]);
+      return 'deleted';
+    }
+    await this.db.query(
+      `UPDATE products SET status = 'archived', active_status = FALSE, website_visible = FALSE, pos_visible = FALSE, updated_at = NOW() WHERE id = $1`,
+      [id],
+    );
+    await this.db.query(
+      `UPDATE product_variants SET is_active = FALSE, website_visible = FALSE, pos_visible = FALSE WHERE product_id = $1`,
+      [id],
+    );
+    return 'archived';
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin', 'business_owner', 'store_manager', 'inventory_manager')
+  @Post('products/clear-samples')
+  async clearSampleProducts(@Req() req: any) {
+    const { rows } = await this.db.query<{ id: string; sku: string }>(
+      `SELECT id, sku FROM products WHERE sku ~ '^DV-10(0[1-9]|1[0-5])$' AND status <> 'archived'`,
+    );
+    let deleted = 0;
+    let archived = 0;
+    for (const p of rows) {
+      const mode = await this.removeProductInternal(p.id);
+      if (mode === 'deleted') deleted += 1;
+      else archived += 1;
+    }
+    await this.db.query(
+      `INSERT INTO audit_logs (actor_id, actor_role, action, entity_type, new_values)
+       VALUES ($1,$2,'clear_sample_products','product',$3)`,
+      [req.user.sub, req.user.roles?.[0] || 'staff', JSON.stringify({ deleted, archived, total: rows.length })],
+    );
+    this.realtime.emit('stock_update', { action: 'clear_sample_products', deleted, archived });
+    return { ok: true, deleted, archived, total: rows.length };
   }
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('super_admin', 'business_owner', 'store_manager', 'inventory_manager')
   @Delete('products/:id')
-  async archiveProduct(@Param('id') id: string) {
+  async archiveProduct(@Req() req: any, @Param('id') id: string) {
+    const mode = await this.removeProductInternal(id);
     await this.db.query(
-      `UPDATE products SET status = 'archived', active_status = FALSE, website_visible = FALSE, pos_visible = FALSE, updated_at = NOW() WHERE id = $1`,
-      [id],
+      `INSERT INTO audit_logs (actor_id, actor_role, action, entity_type, entity_id, new_values)
+       VALUES ($1,$2,'remove_product','product',$3,$4)`,
+      [req.user.sub, req.user.roles?.[0] || 'staff', id, JSON.stringify({ mode })],
     );
-    await this.db.query(`UPDATE product_variants SET is_active = FALSE, website_visible = FALSE, pos_visible = FALSE WHERE product_id = $1`, [id]);
-    return { ok: true };
+    this.realtime.emit('stock_update', { action: 'remove_product', productId: id, mode });
+    return { ok: true, mode };
   }
 
   // Secondary SKU category links (Sheet 12: SKU category links)
