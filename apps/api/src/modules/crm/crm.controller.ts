@@ -27,13 +27,72 @@ export class CrmController {
     const orders = customer
       ? (
           await this.db.query(
-            `SELECT id, order_number, invoice_number, source, status, payment_status, total_amount, created_at
-             FROM orders WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 20`,
+            `SELECT o.id, o.order_number, o.invoice_number, o.source, o.status, o.payment_status,
+                    o.delivery_type, o.tracking_number, o.delivery_partner, o.shipping_address,
+                    o.subtotal, o.discount_amount, o.tax_amount, o.shipping_charge, o.total_amount, o.created_at,
+                    COALESCE((
+                      SELECT json_agg(json_build_object(
+                        'productId', oi.product_id,
+                        'variantId', oi.variant_id,
+                        'sku', oi.sku,
+                        'productName', oi.product_name,
+                        'variantName', oi.variant_name,
+                        'quantity', oi.quantity,
+                        'unitPrice', oi.unit_price,
+                        'lineTotal', oi.line_total,
+                        'slug', p.slug,
+                        'image', COALESCE(p.images->>0, '/brand/favicon-mark.png')
+                      ))
+                      FROM order_items oi
+                      LEFT JOIN products p ON p.id = oi.product_id
+                      WHERE oi.order_id = o.id
+                    ), '[]'::json) AS items
+             FROM orders o
+             WHERE o.customer_id = $1
+             ORDER BY o.created_at DESC LIMIT 20`,
             [customer.id],
           )
         ).rows
       : [];
     return { customer, pets: customer?.pets || [], orders };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Post('me/pets')
+  async addMyPet(
+    @Req() req: any,
+    @Body() body: { petName: string; species?: 'dog' | 'cat' | 'bird' | 'small_pet'; breed?: string; ageMonths?: number; weightKg?: number },
+  ) {
+    if (!body?.petName?.trim()) throw new BadRequestException('Pet name is required');
+    const email = req.user?.email || '';
+    const userId = req.user?.sub || null;
+    let custRes = await this.db.query<{ id: string }>(
+      `SELECT id FROM customers WHERE user_id = $1 OR (LOWER(COALESCE(email,'')) = LOWER($2) AND $2 <> '') LIMIT 1`,
+      [userId, email],
+    );
+    let customerId = custRes.rows[0]?.id;
+    if (!customerId) {
+      const created = await this.db.query<{ id: string }>(
+        `INSERT INTO customers (user_id, full_name, phone, email)
+         VALUES ($1, $2, $3, $4) RETURNING id`,
+        [userId, req.user?.fullName || 'Customer', `web-${Date.now()}`, email || null],
+      );
+      customerId = created.rows[0].id;
+    }
+    const { rows } = await this.db.query(
+      `INSERT INTO pet_profiles (customer_id, pet_name, species, breed, age_months, weight_kg, personalisation_consent)
+       VALUES ($1,$2,$3,$4,$5,$6,TRUE) RETURNING *`,
+      [
+        customerId,
+        body.petName.trim(),
+        body.species || 'dog',
+        body.breed?.trim() || null,
+        body.ageMonths ? Number(body.ageMonths) : null,
+        body.weightKg ? Number(body.weightKg) : null,
+      ],
+    );
+    return { pet: rows[0] };
   }
 
   @ApiBearerAuth()

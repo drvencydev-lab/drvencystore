@@ -140,7 +140,19 @@ export function CatalogView({
     setFoodFormat('');
     setBrand('');
     setSearch('');
+    setSort('featured');
   };
+
+  const sidebarCategories = useMemo(() => {
+    const roots = taxonomy?.tree || [];
+    const targetRoots = activeRoot ? [activeRoot] : roots;
+    return targetRoots.flatMap((r: any) =>
+      (r.subcategories || []).map((s: any) => ({
+        code: s.code,
+        label: activeRoot ? s.name : `${r.name} — ${s.name}`,
+      })),
+    );
+  }, [taxonomy, activeRoot]);
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8 space-y-6">
@@ -299,6 +311,25 @@ export function CatalogView({
                 ))}
               </div>
             </div>
+
+            {!menuType && sidebarCategories.length > 0 && (
+              <div>
+                <label className="text-xs font-bold uppercase text-slate-500 block mb-2">Category</label>
+                <select
+                  value={subcategoryCode}
+                  onChange={(e) => {
+                    setSubcategoryCode(e.target.value);
+                    setLeafId('');
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-slate-50"
+                >
+                  <option value="">All Categories</option>
+                  {sidebarCategories.map((c: any) => (
+                    <option key={c.code} value={c.code}>{c.label}</option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="text-xs font-bold uppercase text-slate-500 block mb-2">Life Stage</label>

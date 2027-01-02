@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   CheckCircle2,
+  Heart,
   MapPin,
   RotateCcw,
   ShieldCheck,
@@ -16,6 +17,7 @@ import {
   Zap,
   ZoomIn,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { apiFetch, formatINR, trackEvent } from '@/lib/api';
 import { useStore } from '@/lib/store';
 import { ProductCard } from '@/components/ProductCard';
@@ -23,7 +25,7 @@ import { ProductCard } from '@/components/ProductCard';
 export default function ProductDetailPage() {
   const params = useParams<{ slug: string }>();
   const router = useRouter();
-  const { addToCart, recordView, pincode: storePincode, setPincode: setStorePincode } = useStore();
+  const { addToCart, recordView, wishlist, toggleWishlist, pincode: storePincode, setPincode: setStorePincode } = useStore();
   const [data, setData] = useState<any>(null);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [activeImgIdx, setActiveImgIdx] = useState(0);
@@ -67,6 +69,15 @@ export default function ProductDetailPage() {
       setPinResult({ error: e.message });
     }
   };
+
+  useEffect(() => {
+    if (!zoomOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setZoomOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoomOpen]);
 
   useEffect(() => {
     if (pincode.length === 6) {
@@ -179,9 +190,16 @@ export default function ProductDetailPage() {
           <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">{product.name}</h1>
           <p className="text-sm text-slate-600 leading-relaxed">{product.description}</p>
 
-          <div className="flex items-baseline gap-3">
+          <div className="flex flex-wrap items-baseline gap-2.5">
             <span className="text-3xl font-extrabold text-slate-900 tabular-nums">{formatINR(price)}</span>
-            {mrp > price && <span className="text-base text-slate-400 line-through tabular-nums">{formatINR(mrp)}</span>}
+            {mrp > price && (
+              <>
+                <span className="text-base text-slate-400 line-through tabular-nums">{formatINR(mrp)}</span>
+                <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-brand-orange-soft text-brand-orange-dark">
+                  Save {formatINR(mrp - price)} ({Math.round(((mrp - price) / mrp) * 100)}% OFF)
+                </span>
+              </>
+            )}
             <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${stock > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
               {stock > 0 ? `In Stock (${stock} units)` : 'Out of Stock'}
             </span>
@@ -216,8 +234,8 @@ export default function ProductDetailPage() {
             </div>
             <button
               disabled={stock <= 0 || !activeVariant}
-              onClick={() =>
-                activeVariant &&
+              onClick={() => {
+                if (!activeVariant) return;
                 addToCart(
                   {
                     productId: product.id,
@@ -231,8 +249,9 @@ export default function ProductDetailPage() {
                     image: images[0],
                   },
                   qty,
-                )
-              }
+                );
+                toast.success(`Added ${qty} × ${product.name} to cart`);
+              }}
               className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-full bg-brand-green hover:bg-brand-green-dark disabled:bg-slate-200 text-white font-bold text-sm shadow-lg shadow-brand-green/25 transition"
             >
               <ShoppingCart className="w-4 h-4" /> Add to Cart
@@ -260,6 +279,23 @@ export default function ProductDetailPage() {
               className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-full bg-brand-orange hover:bg-brand-orange-dark disabled:bg-slate-200 text-white font-bold text-sm shadow-lg shadow-orange-500/25 transition"
             >
               <Zap className="w-4 h-4" /> Buy Now
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const inList = wishlist.includes(product.id);
+                toggleWishlist(product.id);
+                toast.message(inList ? 'Removed from Wishlist' : 'Saved to Wishlist');
+              }}
+              aria-label="Toggle Wishlist"
+              title={wishlist.includes(product.id) ? 'Remove from Wishlist' : 'Save to Wishlist'}
+              className={`p-3.5 rounded-full border transition ${
+                wishlist.includes(product.id)
+                  ? 'bg-rose-50 border-rose-300 text-rose-600'
+                  : 'bg-white border-slate-200 text-slate-600 hover:border-rose-300 hover:text-rose-600'
+              }`}
+            >
+              <Heart className={`w-4 h-4 ${wishlist.includes(product.id) ? 'fill-rose-500' : ''}`} />
             </button>
           </div>
 

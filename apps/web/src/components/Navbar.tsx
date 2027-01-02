@@ -145,6 +145,14 @@ export function Navbar() {
   const [pinInput, setPinInput] = useState(pincode);
   const [pinStatus, setPinStatus] = useState<any>(null);
   const pinRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setSuggestions(null);
+    setOpenDropdown(null);
+    setMenuOpen(false);
+    setPinOpen(false);
+  }, [pathname]);
 
   useEffect(() => {
     setPinInput(pincode);
@@ -164,9 +172,23 @@ export function Navbar() {
       if (pinRef.current && !pinRef.current.contains(e.target as Node)) {
         setPinOpen(false);
       }
+      if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
+        setSuggestions(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSuggestions(null);
+        setPinOpen(false);
+        setOpenDropdown(null);
+      }
     };
     document.addEventListener('mousedown', onClickOutside);
-    return () => document.removeEventListener('mousedown', onClickOutside);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onClickOutside);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   useEffect(() => {
@@ -354,7 +376,7 @@ export function Navbar() {
         </div>
 
         {/* Autocomplete Search */}
-        <div className="relative flex-1 max-w-xl hidden md:block">
+        <div ref={searchRef} className="relative flex-1 max-w-xl hidden md:block">
           <form onSubmit={handleSearch} className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input

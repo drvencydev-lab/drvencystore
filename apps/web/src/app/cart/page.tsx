@@ -90,7 +90,9 @@ export default function CartPage() {
                 </div>
                 <div className="flex justify-between text-slate-600">
                   <span>Shipping</span>
-                  <span className="font-semibold text-emerald-700">{shipping === 0 ? 'FREE' : formatINR(shipping)}</span>
+                  <span className={`font-semibold tabular-nums ${shipping === 0 ? 'text-emerald-700' : 'text-slate-900'}`}>
+                    {shipping === 0 ? 'FREE' : formatINR(shipping)}
+                  </span>
                 </div>
                 {cartSubtotal < freeShippingThreshold && (
                   <p className="text-xs text-brand-orange bg-brand-orange-soft px-3 py-2 rounded-xl">

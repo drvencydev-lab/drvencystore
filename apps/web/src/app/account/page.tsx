@@ -2,15 +2,22 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Eye,
   EyeOff,
+  FileText,
   LogOut,
   Package,
   PawPrint,
+  Plus,
+  Printer,
+  RotateCcw,
   ShoppingBag,
+  Truck,
   User,
   Wallet,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch, formatINR } from '@/lib/api';
@@ -20,7 +27,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
 export default function AccountPage() {
-  const { session, setSession } = useStore();
+  const router = useRouter();
+  const { session, setSession, addToCart } = useStore();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -30,8 +38,14 @@ export default function AccountPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [profile, setProfile] = useState<{ customer: any; pets: any[]; orders: any[] } | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<any>(null);
+  const [showAddPet, setShowAddPet] = useState(false);
+  const [petName, setPetName] = useState('');
+  const [petSpecies, setPetSpecies] = useState<'dog' | 'cat' | 'bird' | 'small_pet'>('dog');
+  const [petBreed, setPetBreed] = useState('');
+  const [savingPet, setSavingPet] = useState(false);
 
-  useEffect(() => {
+  const loadProfile = () => {
     if (!session?.token) {
       setProfile(null);
       return;
@@ -39,7 +53,59 @@ export default function AccountPage() {
     apiFetch('/api/v1/crm/me', { token: session.token })
       .then((res) => setProfile(res))
       .catch(() => setProfile({ customer: null, pets: [], orders: [] }));
+  };
+
+  useEffect(() => {
+    loadProfile();
   }, [session?.token]);
+
+  const handleReorder = (order: any) => {
+    const items = Array.isArray(order.items) ? order.items : [];
+    if (!items.length) {
+      toast.message('No items available to reorder');
+      return;
+    }
+    for (const it of items) {
+      addToCart(
+        {
+          productId: it.productId,
+          variantId: it.variantId,
+          slug: it.slug || 'shop',
+          name: it.productName,
+          variantName: it.variantName || 'Standard',
+          sku: it.sku,
+          price: Number(it.unitPrice || 0),
+          mrp: Number(it.unitPrice || 0),
+          image: it.image || '/brand/favicon-mark.png',
+        },
+        Number(it.quantity || 1),
+      );
+    }
+    toast.success(`Added ${items.length} item${items.length > 1 ? 's' : ''} to cart`);
+    router.push('/cart');
+  };
+
+  const handleAddPet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session?.token || !petName.trim()) return;
+    setSavingPet(true);
+    try {
+      await apiFetch('/api/v1/crm/me/pets', {
+        method: 'POST',
+        token: session.token,
+        body: JSON.stringify({ petName: petName.trim(), species: petSpecies, breed: petBreed.trim() || undefined }),
+      });
+      toast.success(`Added ${petName.trim()} to your Pet Profiles`);
+      setPetName('');
+      setPetBreed('');
+      setShowAddPet(false);
+      loadProfile();
+    } catch (err: any) {
+      toast.error(err.message || 'Could not add pet profile');
+    } finally {
+      setSavingPet(false);
+    }
+  };
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -202,13 +268,30 @@ export default function AccountPage() {
                       <div className="font-mono font-semibold text-slate-900">{o.invoice_number || o.order_number}</div>
                       <div className="text-[11px] text-slate-500">
                         {new Date(o.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })} • {String(o.source || 'web').toUpperCase()}
+                        {o.tracking_number ? ` • Track: ${o.tracking_number}` : ''}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Badge variant={o.status === 'delivered' || o.status === 'confirmed' ? 'success' : o.status === 'cancelled' ? 'danger' : 'warning'}>
                         {String(o.status || '').replace('_', ' ')}
                       </Badge>
                       <span className="font-bold tabular-nums text-slate-900">{formatINR(o.total_amount)}</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOrder(o)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:border-slate-900 text-slate-700 font-semibold text-[11px] transition"
+                      >
+                        <FileText className="w-3 h-3" /> Invoice
+                      </button>
+                      {Array.isArray(o.items) && o.items.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleReorder(o)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-brand-green hover:text-white text-brand-green-dark font-semibold text-[11px] transition"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Reorder
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -219,14 +302,60 @@ export default function AccountPage() {
 
         {/* Pet Profiles */}
         <Card className="lg:col-span-4">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-1.5"><PawPrint className="w-4 h-4 text-brand-green" /> My Pets</CardTitle>
-            <CardDescription>Registered with Dr. Venky&apos;s Store</CardDescription>
+          <CardHeader className="flex-row items-center justify-between space-y-0">
+            <div>
+              <CardTitle className="flex items-center gap-1.5"><PawPrint className="w-4 h-4 text-brand-green" /> My Pets</CardTitle>
+              <CardDescription>Registered with Dr. Venky&apos;s Store</CardDescription>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowAddPet((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-brand-green hover:text-white text-brand-green-dark text-[11px] font-bold transition"
+            >
+              {showAddPet ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+              {showAddPet ? 'Close' : 'Add Pet'}
+            </button>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-3">
+            {showAddPet && (
+              <form onSubmit={handleAddPet} className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2 text-xs">
+                <input
+                  required
+                  value={petName}
+                  onChange={(e) => setPetName(e.target.value)}
+                  placeholder="Pet Name (e.g. Coco)"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={petSpecies}
+                    onChange={(e) => setPetSpecies(e.target.value as any)}
+                    className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
+                  >
+                    <option value="dog">Dog</option>
+                    <option value="cat">Cat</option>
+                    <option value="bird">Bird</option>
+                    <option value="small_pet">Small Pet</option>
+                  </select>
+                  <input
+                    value={petBreed}
+                    onChange={(e) => setPetBreed(e.target.value)}
+                    placeholder="Breed (optional)"
+                    className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingPet}
+                  className="w-full py-2 rounded-lg bg-brand-green hover:bg-brand-green-dark text-white font-bold disabled:opacity-50"
+                >
+                  {savingPet ? 'Saving...' : 'Save Pet Profile'}
+                </button>
+              </form>
+            )}
             {pets.length === 0 ? (
               <p className="text-xs text-slate-500 leading-relaxed">
-                Ask our Hyderabad store counter or vet team to link your pet&apos;s breed &amp; dietary profile for personalized nutrition recommendations.
+                Add your pet&apos;s breed &amp; species for personalized vet diet and nutrition recommendations.
               </p>
             ) : (
               <div className="space-y-2.5">
@@ -243,6 +372,82 @@ export default function AccountPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Printable Order Invoice & Tracking Modal */}
+      {selectedOrder && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4">
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 max-w-md w-full space-y-4 text-xs shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-display font-bold text-base text-slate-900">Order Invoice &amp; Tracking</h3>
+                <p className="font-mono text-[11px] text-slate-500">{selectedOrder.invoice_number || selectedOrder.order_number}</p>
+              </div>
+              <button type="button" onClick={() => setSelectedOrder(null)} className="p-1 text-slate-400 hover:text-slate-700 no-print">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 bg-slate-50 rounded-2xl p-3">
+              <div>
+                <div className="text-[10px] font-bold uppercase text-slate-400">Status</div>
+                <div className="font-bold text-slate-900 capitalize">{String(selectedOrder.status || '').replace('_', ' ')}</div>
+              </div>
+              <div>
+                <div className="text-[10px] font-bold uppercase text-slate-400">Date</div>
+                <div className="font-semibold text-slate-800">{new Date(selectedOrder.created_at).toLocaleDateString('en-IN')}</div>
+              </div>
+              {selectedOrder.tracking_number && (
+                <div className="col-span-2 flex items-center gap-1.5 text-emerald-800 font-semibold pt-1 border-t border-slate-200">
+                  <Truck className="w-3.5 h-3.5 text-brand-green" />
+                  <span>{selectedOrder.delivery_partner || 'Courier'}: {selectedOrder.tracking_number}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1.5 border-y border-slate-100 py-3">
+              {(selectedOrder.items || []).map((it: any, idx: number) => (
+                <div key={idx} className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 flex-1 text-slate-700">{it.productName} ({it.variantName}) × {it.quantity}</span>
+                  <span className="font-bold tabular-nums shrink-0">{formatINR(it.lineTotal)}</span>
+                </div>
+              ))}
+              {(!selectedOrder.items || selectedOrder.items.length === 0) && (
+                <p className="text-slate-400 text-center py-2">No line items recorded.</p>
+              )}
+            </div>
+
+            <div className="space-y-1 text-xs">
+              {Number(selectedOrder.discount_amount || 0) > 0 && (
+                <div className="flex justify-between text-slate-600"><span>Discount</span><span>- {formatINR(selectedOrder.discount_amount)}</span></div>
+              )}
+              {Number(selectedOrder.shipping_charge || 0) > 0 && (
+                <div className="flex justify-between text-slate-600"><span>Shipping</span><span>{formatINR(selectedOrder.shipping_charge)}</span></div>
+              )}
+              <div className="flex justify-between font-extrabold text-sm text-slate-900 pt-1">
+                <span>Total</span>
+                <span className="text-brand-green tabular-nums">{formatINR(selectedOrder.total_amount)}</span>
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-1 no-print">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="flex-1 py-2.5 rounded-xl bg-brand-ink text-white font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print Invoice
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedOrder(null)}
+                className="flex-1 py-2.5 rounded-xl border border-slate-200 font-bold text-slate-700"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

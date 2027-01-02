@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, Lock, MapPin, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Lock, MapPin, ShieldCheck, Truck } from 'lucide-react';
 import { apiFetch, formatINR, trackEvent } from '@/lib/api';
 import { useStore } from '@/lib/store';
 
@@ -22,8 +22,36 @@ export default function CheckoutPage() {
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<any>(null);
+  const [pinInfo, setPinInfo] = useState<any>(null);
+  const [confirmedSnapshot, setConfirmedSnapshot] = useState<{
+    items: any[];
+    deliveryType: 'delivery' | 'store_pickup';
+    paymentMethod: 'cod' | 'razorpay';
+    addressText: string;
+  } | null>(null);
 
-  const shipping = deliveryType === 'store_pickup' || cartSubtotal >= 999 ? 0 : 49;
+  useEffect(() => {
+    const clean = pincode.replace(/\D/g, '');
+    if (clean.length !== 6) {
+      setPinInfo(null);
+      return;
+    }
+    let cancelled = false;
+    apiFetch(`/api/v1/orders/check-pincode/${clean}`)
+      .then((res) => {
+        if (!cancelled) setPinInfo(res);
+      })
+      .catch(() => {
+        if (!cancelled) setPinInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pincode]);
+
+  const freeAbove = Number(pinInfo?.freeAbove ?? 999);
+  const baseDeliveryFee = Number(pinInfo?.deliveryCharge ?? 49);
+  const shipping = deliveryType === 'store_pickup' || cartSubtotal >= freeAbove ? 0 : baseDeliveryFee;
 
   const loadRazorpayScript = () =>
     new Promise<boolean>((resolve) => {
@@ -121,6 +149,15 @@ export default function CheckoutPage() {
           items: cart.map((c) => ({ variantId: c.variantId, sku: c.sku, quantity: c.quantity })),
         }),
       });
+      setConfirmedSnapshot({
+        items: [...cart],
+        deliveryType,
+        paymentMethod,
+        addressText:
+          deliveryType === 'store_pickup'
+            ? "Store Pickup — Dr. Venky's Pet Store, Hydershakote, Hyderabad"
+            : [address, city, state, pincode].filter(Boolean).join(', '),
+      });
       setResult(res);
       if (!res.paymentRequired) {
         clearCart();
@@ -137,16 +174,45 @@ export default function CheckoutPage() {
 
   if (result) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-16">
-        <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-4">
-          <CheckCircle2 className="w-14 h-14 text-brand-green mx-auto" />
-          <h1 className="font-display text-2xl font-extrabold text-slate-900">
-            {result.paymentRequired ? 'Order Created — Complete Razorpay Payment' : 'Order Confirmed!'}
-          </h1>
-          <p className="text-sm text-slate-600">
-            Order Number: <strong className="text-slate-900">{result.order.order_number}</strong>
-          </p>
-          <p className="text-lg font-extrabold text-brand-green">{formatINR(result.order.total_amount)}</p>
+      <div className="max-w-xl mx-auto px-4 py-12">
+        <div className="bg-white rounded-3xl border border-slate-200 p-7 space-y-5 shadow-sm">
+          <div className="text-center space-y-2">
+            <CheckCircle2 className="w-14 h-14 text-brand-green mx-auto" />
+            <h1 className="font-display text-2xl font-extrabold text-slate-900">
+              {result.paymentRequired ? 'Order Created — Complete Razorpay Payment' : 'Order Confirmed!'}
+            </h1>
+            <p className="text-sm text-slate-600">
+              Order Number: <strong className="text-slate-900 font-mono">{result.order.order_number}</strong>
+            </p>
+            <p className="text-xl font-extrabold text-brand-green tabular-nums">{formatINR(result.order.total_amount)}</p>
+          </div>
+
+          {confirmedSnapshot && (
+            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-3 text-xs text-left">
+              <div className="grid sm:grid-cols-2 gap-2 pb-2.5 border-b border-slate-200">
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Fulfillment</div>
+                  <div className="font-semibold text-slate-800">{confirmedSnapshot.addressText}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Payment Method</div>
+                  <div className="font-semibold text-slate-800">
+                    {confirmedSnapshot.paymentMethod === 'cod' ? 'Cash / UPI on Delivery' : 'Razorpay Online'}
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-bold uppercase text-slate-400">Items Ordered</div>
+                {confirmedSnapshot.items.map((it) => (
+                  <div key={it.variantId} className="flex justify-between gap-2 text-slate-700">
+                    <span className="truncate">{it.name} ({it.variantName}) × {it.quantity}</span>
+                    <span className="font-bold shrink-0 tabular-nums">{formatINR(it.price * it.quantity)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {error && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">{error}</div>}
           {result.paymentRequired && (
             <div className="space-y-3">
@@ -168,9 +234,14 @@ export default function CheckoutPage() {
               )}
             </div>
           )}
-          <Link href="/shop" className="inline-block px-6 py-3 rounded-full bg-brand-green text-white font-bold text-sm">
-            Continue Shopping
-          </Link>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <Link href="/account" className="px-5 py-2.5 rounded-full border border-slate-300 hover:border-slate-900 text-slate-800 font-bold text-sm transition">
+              View &amp; Track Orders
+            </Link>
+            <Link href="/shop" className="px-6 py-2.5 rounded-full bg-brand-green hover:bg-brand-green-dark text-white font-bold text-sm transition">
+              Continue Shopping
+            </Link>
+          </div>
         </div>
       </div>
     );
@@ -183,9 +254,18 @@ export default function CheckoutPage() {
         <div className="lg:col-span-7 space-y-6 bg-white rounded-3xl border border-slate-200 p-6">
           <h2 className="font-display font-bold text-lg text-slate-900">1. Contact &amp; Delivery Details</h2>
           <div className="grid sm:grid-cols-2 gap-4">
-            <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Full Name" className="px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
-            <input required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone (+91...)" className="px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
-            <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email (optional)" className="px-4 py-2.5 rounded-xl border border-slate-200 text-sm sm:col-span-2" />
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-slate-600">Full Name *</span>
+              <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Full Name" className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-slate-600">Phone Number *</span>
+              <input required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone (+91...)" className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
+            </label>
+            <label className="block space-y-1 sm:col-span-2">
+              <span className="text-xs font-semibold text-slate-600">Email (optional)</span>
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email (optional)" className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
+            </label>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -197,14 +277,36 @@ export default function CheckoutPage() {
             </button>
           </div>
 
-          {deliveryType === 'delivery' && (
+          <div className={deliveryType === 'delivery' ? 'space-y-3' : 'hidden'}>
             <div className="grid sm:grid-cols-3 gap-3">
-              <input required value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House / Flat / Street" className="px-4 py-2.5 rounded-xl border border-slate-200 text-sm sm:col-span-3" />
-              <input required value={city} onChange={(e) => setCity(e.target.value)} placeholder="City" className="px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
-              <input required value={state} onChange={(e) => setState(e.target.value)} placeholder="State" className="px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
-              <input required value={pincode} onChange={(e) => setPincode(e.target.value)} maxLength={6} placeholder="Pincode" className="px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
+              <label className="block space-y-1 sm:col-span-3">
+                <span className="text-xs font-semibold text-slate-600">Street Address *</span>
+                <input required={deliveryType === 'delivery'} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House / Flat / Street" className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-600">City *</span>
+                <input required={deliveryType === 'delivery'} value={city} onChange={(e) => setCity(e.target.value)} placeholder="City" className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-600">State *</span>
+                <input required={deliveryType === 'delivery'} value={state} onChange={(e) => setState(e.target.value)} placeholder="State" className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm" />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-600">Pincode *</span>
+                <input required={deliveryType === 'delivery'} value={pincode} onChange={(e) => setPincode(e.target.value.replace(/\D/g, '').slice(0, 6))} maxLength={6} placeholder="500091" className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-mono" />
+              </label>
             </div>
-          )}
+            {pinInfo && (
+              <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-semibold">
+                <Truck className="w-4 h-4 text-brand-green shrink-0" />
+                <span>
+                  {pinInfo.sameDayEligible
+                    ? `Same-Day Hyderabad Dispatch available (${pinInfo.zoneName}) • Free above ${formatINR(freeAbove)}`
+                    : `Serviceable: Estimated delivery in ${pinInfo.estimatedDays} (${pinInfo.zoneName}) • Free above ${formatINR(freeAbove)}`}
+                </span>
+              </div>
+            )}
+          </div>
 
           <h2 className="font-display font-bold text-lg text-slate-900 pt-2">2. Payment Method</h2>
           <div className="grid grid-cols-2 gap-3">
@@ -221,7 +323,9 @@ export default function CheckoutPage() {
 
         <div className="lg:col-span-5">
           <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
-            <h2 className="font-display font-bold text-lg text-slate-900">Order Summary ({cart.length} items)</h2>
+            <h2 className="font-display font-bold text-lg text-slate-900">
+              Order Summary ({cart.length} {cart.length === 1 ? 'item' : 'items'})
+            </h2>
             <div className="space-y-2 max-h-56 overflow-y-auto text-xs">
               {cart.map((c) => (
                 <div key={c.variantId} className="flex justify-between gap-2 py-1 border-b border-slate-100">
