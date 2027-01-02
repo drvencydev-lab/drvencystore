@@ -382,11 +382,34 @@ export function AdminProductMasterPanel({
   };
 
   const parseCsvRows = (text: string) => {
+    const parseLine = (line: string) => {
+      const cells: string[] = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') {
+            cur += '"';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === ',' && !inQuotes) {
+          cells.push(cur.trim());
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      cells.push(cur.trim());
+      return cells;
+    };
     const lines = text.trim().split(/\r?\n/).filter(Boolean);
     if (lines.length < 2) return [];
-    const headers = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, ''));
+    const headers = parseLine(lines[0]);
     return lines.slice(1).map((line) => {
-      const vals = line.split(',').map((v) => v.trim().replace(/^"|"$/g, ''));
+      const vals = parseLine(line);
       const obj: Record<string, any> = {};
       headers.forEach((h, i) => {
         obj[h] = vals[i] ?? '';
@@ -395,19 +418,168 @@ export function AdminProductMasterPanel({
     });
   };
 
+  const TEMPLATE_HEADERS = [
+    'SKU',
+    'Parent Product ID',
+    'Barcode / GTIN',
+    'Product Name',
+    'Brand',
+    'Primary Category',
+    'Subcategory',
+    'Sub-subcategory',
+    'Primary Leaf ID',
+    'Applicable Species Tags',
+    'Life Stage',
+    'Breed Size',
+    'Food Format',
+    'Health Condition Tags',
+    'Pack Size',
+    'Pack Unit',
+    'Purchase Price (INR)',
+    'MRP (INR)',
+    'POS Price (INR)',
+    'Website Price (INR)',
+    'Opening Stock',
+    'HSN Code',
+    'GST Rate',
+    'Prescription Check',
+    'Description',
+    'Image URL / File Ref',
+    'Product Verified',
+    'Website Visible',
+    'POS Visible',
+    'Active Status',
+    'Expiry Tracking',
+    'Reorder Point',
+  ];
+
+  const liveCsvInspection = useMemo(() => {
+    if (!csvText.trim()) return null;
+    const lines = csvText.trim().split(/\r?\n/).filter(Boolean);
+    if (!lines.length) return null;
+    const detectedHeaders = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, '')).filter(Boolean);
+    const knownSet = new Set(TEMPLATE_HEADERS.map((h) => h.toLowerCase()));
+    const mapped = detectedHeaders.filter((h) => knownSet.has(h.toLowerCase()));
+    const unknown = detectedHeaders.filter((h) => !knownSet.has(h.toLowerCase()));
+    const missingRequired = ['SKU', 'Product Name'].filter(
+      (reqH) => !detectedHeaders.some((h) => h.toLowerCase() === reqH.toLowerCase()),
+    );
+    const parsedRows = parseCsvRows(csvText);
+    return { detectedHeaders, mapped, unknown, missingRequired, rowCount: parsedRows.length, sampleRows: parsedRows.slice(0, 5) };
+  }, [csvText]);
+
   const downloadSampleTemplate = () => {
-    const header =
-      'SKU,Parent Product ID,Barcode / GTIN,Product Name,Brand,Primary Category,Subcategory,Sub-subcategory,MRP (INR),POS Price (INR),Website Price (INR),Product Verified,Website Visible,POS Visible';
-    const sample =
-      'DV-SAMPLE-001,DV-SAMPLE,8901234000999,Royal Canin Adult Dog Food 1kg,Royal Canin,DOG,DOG-FOOD,DOG-FOOD-001,950,899,899,TRUE,FALSE,TRUE';
-    const blob = new Blob([`${header}\n${sample}\n`], { type: 'text/csv;charset=utf-8;' });
+    const sample1 = [
+      'DV-DEMO-001',
+      'DV-DEMO',
+      '8901234000901',
+      'Royal Canin Maxi Adult Dog Food 4kg',
+      'Royal Canin',
+      'DOG',
+      'DOG-FOOD',
+      'DOG-FOOD-001',
+      'DOG-FOOD-001',
+      'Dogs',
+      'Adult',
+      'Large',
+      'Dry',
+      '',
+      '4',
+      'kg',
+      '2600',
+      '3450',
+      '3250',
+      '3250',
+      '12',
+      '2309',
+      '18',
+      'Not Required',
+      'Complete balanced dry nutrition for adult large-breed dogs',
+      'https://drvenkys.b-cdn.net/uploads/products/1794985042107_354062.webp',
+      'Yes',
+      'Yes',
+      'Yes',
+      'Yes',
+      'Yes',
+      '5',
+    ];
+    const sample2 = [
+      'DV-DEMO-002',
+      'DV-DEMO',
+      '8901234000902',
+      'Whiskas Tuna Adult Cat Food 1.2kg',
+      'Whiskas',
+      'CAT',
+      'CAT-FOOD',
+      'CAT-FOOD-001',
+      'CAT-FOOD-001',
+      'Cats',
+      'Adult',
+      'All Breeds',
+      'Dry',
+      '',
+      '1.2',
+      'kg',
+      '340',
+      '499',
+      '449',
+      '449',
+      '20',
+      '2309',
+      '18',
+      'Not Required',
+      'Crunchy pockets with real tuna flavour for adult cats',
+      'https://drvenkys.b-cdn.net/uploads/products/1782213189125_551860.webp',
+      'Yes',
+      'Yes',
+      'Yes',
+      'Yes',
+      'Yes',
+      '5',
+    ];
+    const csv = [TEMPLATE_HEADERS.join(','), sample1.join(','), sample2.join(',')].join('\n');
+    const blob = new Blob([`${csv}\n`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'drvenky-product-template.csv';
+    a.download = 'drvenky-product-master-template.csv';
     a.click();
     URL.revokeObjectURL(url);
-    onStatus('Downloaded sample CSV template (drvenky-product-template.csv).');
+    toast.success(`Downloaded full ${TEMPLATE_HEADERS.length}-column template (drvenky-product-master-template.csv)`);
+    onStatus(`Downloaded full ${TEMPLATE_HEADERS.length}-column CSV template.`);
+  };
+
+  const generateAutoSku = () => {
+    const brandPart = (brandName.trim() || 'DV').replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase();
+    const namePart = (name.trim() || 'ITEM').replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase();
+    const packPart = `${packSizeValue || ''}${packUnit || ''}`.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase();
+    const rand = Math.floor(100 + Math.random() * 900);
+    const generated = [brandPart, namePart, packPart, rand].filter(Boolean).join('-');
+    setSku(generated);
+    if (!parentProductId.trim()) setParentProductId([brandPart, namePart].filter(Boolean).join('-'));
+  };
+
+  const handleLocalImageUpload = (file: File | null) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 640;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          setImageUrl(canvas.toDataURL('image/jpeg', 0.82));
+          toast.success('Product photo attached');
+        }
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleCsvFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -610,8 +782,13 @@ export function AdminProductMasterPanel({
             {/* Section 1: Product Identity */}
             <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
               <div>
-                <label className="font-semibold block mb-1">SKU *</label>
-                <input required value={sku} onChange={(e) => setSku(e.target.value)} placeholder="DEMO-RENAL-2KG" className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-semibold">SKU *</label>
+                  <button type="button" onClick={generateAutoSku} className="text-[10px] font-bold text-brand-blue hover:underline">
+                    Auto-Generate
+                  </button>
+                </div>
+                <input required value={sku} onChange={(e) => setSku(e.target.value)} placeholder="RC-ADULT-2KG-101" className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono" />
               </div>
               <div>
                 <label className="font-semibold block mb-1">Parent Product ID</label>
@@ -720,7 +897,19 @@ export function AdminProductMasterPanel({
               </div>
               <div>
                 <label className="font-semibold block mb-1">MRP (₹) *</label>
-                <input required type="number" step="any" value={mrp} onChange={(e) => setMrp(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                <input
+                  required
+                  type="number"
+                  step="any"
+                  value={mrp}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setMrp(val);
+                    if (!posPrice || posPrice === mrp) setPosPrice(val);
+                    if (!websitePrice || websitePrice === mrp) setWebsitePrice(val);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
               </div>
               <div>
                 <label className="font-semibold block mb-1">POS Price (₹)</label>
@@ -744,6 +933,30 @@ export function AdminProductMasterPanel({
                   <option value="Blocked">Blocked</option>
                 </select>
               </div>
+            </div>
+
+            {/* Quick Photo Upload or Image URL */}
+            <div className="flex flex-wrap items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+              {imageUrl ? (
+                <img src={imageUrl} alt="Preview" className="w-12 h-12 rounded-xl object-contain bg-white border border-slate-200 p-1 shrink-0" />
+              ) : (
+                <div className="w-12 h-12 rounded-xl bg-white border border-dashed border-slate-300 grid place-items-center text-[10px] text-slate-400 shrink-0">
+                  Photo
+                </div>
+              )}
+              <div className="flex-1 min-w-[200px]">
+                <label className="font-semibold block mb-1 text-[11px] text-slate-700">Product Photo (Upload or Paste URL)</label>
+                <input value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} placeholder="https://... or upload from device" className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white" />
+              </div>
+              <label className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:border-brand-green font-bold text-slate-700 cursor-pointer shrink-0 self-end">
+                Upload Image
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => handleLocalImageUpload(e.target.files?.[0] || null)}
+                />
+              </label>
             </div>
 
             {/* Section 4: Channel Visibility & Publication Controls */}
@@ -1176,6 +1389,68 @@ export function AdminProductMasterPanel({
               className="w-full p-3 rounded-xl border border-slate-200 font-mono text-[11px] bg-slate-50 focus:bg-white focus:border-brand-green focus:outline-none"
             />
           </div>
+          {/* Real-Time Client-Side Schema & Column Mapping Preview */}
+          {liveCsvInspection && (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-slate-800">
+                  Live Schema &amp; Column Mapping ({liveCsvInspection.mapped.length}/{liveCsvInspection.detectedHeaders.length} columns matched • {liveCsvInspection.rowCount} data rows)
+                </div>
+                {liveCsvInspection.missingRequired.length > 0 ? (
+                  <span className="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 font-bold text-[11px]">
+                    Missing required: {liveCsvInspection.missingRequired.join(', ')}
+                  </span>
+                ) : (
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[11px]">
+                    ✓ Required columns present
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {liveCsvInspection.mapped.map((h) => (
+                  <span key={h} className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-mono font-semibold">
+                    ✓ {h}
+                  </span>
+                ))}
+                {liveCsvInspection.unknown.map((h) => (
+                  <span key={h} className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-mono font-semibold">
+                    ? {h}
+                  </span>
+                ))}
+              </div>
+              {liveCsvInspection.sampleRows.length > 0 && (
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
+                      <tr>
+                        <th className="p-2">SKU</th>
+                        <th className="p-2">Product Name</th>
+                        <th className="p-2">Brand</th>
+                        <th className="p-2">Category</th>
+                        <th className="p-2 text-right">MRP</th>
+                        <th className="p-2 text-right">POS</th>
+                        <th className="p-2 text-right">Stock</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {liveCsvInspection.sampleRows.map((r, i) => (
+                        <tr key={i}>
+                          <td className="p-2 font-mono font-bold text-slate-900">{r['SKU'] || r.sku || '—'}</td>
+                          <td className="p-2 truncate max-w-[200px]">{r['Product Name'] || r.name || '—'}</td>
+                          <td className="p-2">{r['Brand'] || r.brandName || '—'}</td>
+                          <td className="p-2 font-mono">{r['Primary Leaf ID'] || r['Sub-subcategory'] || r['Subcategory'] || '—'}</td>
+                          <td className="p-2 text-right tabular-nums">{r['MRP (INR)'] || r.mrp || '0'}</td>
+                          <td className="p-2 text-right tabular-nums">{r['POS Price (INR)'] || r.posPrice || '0'}</td>
+                          <td className="p-2 text-right tabular-nums">{r['Opening Stock'] || r.openingStock || '0'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={handlePreviewImport} className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold">
               1. Validate &amp; Preview Import

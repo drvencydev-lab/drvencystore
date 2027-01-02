@@ -353,6 +353,7 @@ export class PosController {
        VALUES ($1,$2,$3,$4,$5) RETURNING *`,
       [shiftId, req.user.sub, customerId, body.label || `Hold-${Date.now()}`, JSON.stringify(body.payload)],
     );
+    this.realtime.emit('pos_sale', { action: 'hold_bill', heldBillId: rows[0]?.id });
     return { heldBill: rows[0] };
   }
 
@@ -360,6 +361,7 @@ export class PosController {
   @Delete('held-bills/:id')
   async deleteHeldBill(@Param('id') id: string) {
     await this.db.query(`DELETE FROM pos_held_bills WHERE id = $1`, [id]);
+    this.realtime.emit('pos_sale', { action: 'delete_held_bill', heldBillId: id });
     return { ok: true };
   }
 
@@ -1214,6 +1216,7 @@ export class PosController {
       } else {
         await tx.query(`UPDATE orders SET updated_at = NOW() WHERE id = $1`, [origOrder.id]);
       }
+      this.realtime.emit('pos_sale', { action: 'return', returnNumber: retNumber, refundAmount: refundAmt });
       return { returnRecord: rRes.rows[0], partial: !allItemsReturned };
     });
   }

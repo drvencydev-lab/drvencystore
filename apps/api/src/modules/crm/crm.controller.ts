@@ -1,12 +1,16 @@
 import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { DatabaseService } from '../../database/database.service';
+import { RealtimeService } from '../../common/realtime.module';
 import { JwtAuthGuard, Roles, RolesGuard } from '../../common/auth.guard';
 
 @ApiTags('CRM, Pet Profiles & Marketing')
 @Controller('api/v1/crm')
 export class CrmController {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly realtime: RealtimeService,
+  ) {}
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
@@ -162,6 +166,7 @@ export class CrmController {
       );
       pet = pRes.rows[0];
     }
+    this.realtime.emit('stock_update', { action: 'upsert_customer', customerId: customer.id });
     return { customer, pet };
   }
 

@@ -1082,8 +1082,10 @@ export class CatalogController {
         errors.push(`Unrecognized taxonomy code: ${leafId}`);
       }
 
-      const websiteVisible = String(raw.websiteVisible ?? raw['Website Visible'] ?? 'No').toLowerCase() === 'yes' || raw.websiteVisible === true;
-      const productVerified = String(raw.productVerified ?? raw['Product Verified'] ?? 'No').toLowerCase() === 'yes' || raw.productVerified === true;
+      const isTruthy = (v: any) => v === true || ['yes', 'true', '1'].includes(String(v ?? '').trim().toLowerCase());
+      const isFalsy = (v: any) => v === false || ['no', 'false', '0'].includes(String(v ?? '').trim().toLowerCase());
+      const websiteVisible = isTruthy(raw.websiteVisible ?? raw['Website Visible']);
+      const productVerified = isTruthy(raw.productVerified ?? raw['Product Verified']);
       if (websiteVisible && !productVerified) {
         errors.push('Website Visible = Yes requires Product Verified = Yes');
       }
@@ -1091,6 +1093,9 @@ export class CatalogController {
       if (errors.length) {
         rejects.push({ rowNumber: idx + 1, sku: sku || undefined, errors });
       } else {
+        const mrpNum = Number(raw.mrp ?? raw['MRP (INR)'] ?? raw.sellingPrice ?? 0);
+        const posNum = Number(raw.posPrice ?? raw['POS Price (INR)'] ?? (mrpNum || raw.sellingPrice || 0));
+        const webNum = Number(raw.websitePrice ?? raw['Website Price (INR)'] ?? raw.salePrice ?? (mrpNum || raw.sellingPrice || 0));
         valid.push({
           sku,
           parentProductId: String(raw.parentProductId || raw['Parent Product ID'] || sku).trim(),
@@ -1109,9 +1114,10 @@ export class CatalogController {
           packSizeValue: raw.packSizeValue ?? raw['Pack Size'],
           packUnit: raw.packUnit || raw['Pack Unit'],
           purchasePrice: Number(raw.purchasePrice ?? raw['Purchase Price (INR)'] ?? 0),
-          mrp: Number(raw.mrp ?? raw['MRP (INR)'] ?? raw.sellingPrice ?? 0),
-          posPrice: Number(raw.posPrice ?? raw['POS Price (INR)'] ?? raw.sellingPrice ?? 0),
-          websitePrice: Number(raw.websitePrice ?? raw['Website Price (INR)'] ?? raw.salePrice ?? raw.sellingPrice ?? 0),
+          mrp: mrpNum,
+          posPrice: posNum,
+          websitePrice: webNum,
+          openingStock: Math.max(0, Number(raw.openingStock ?? raw.stockOnHand ?? raw['Opening Stock'] ?? raw['Stock On Hand'] ?? 0) || 0),
           hsnCode: raw.hsnCode || raw['HSN Code'],
           gstRate: raw.gstRate ?? raw['GST Rate'],
           prescriptionCheck: raw.prescriptionCheck || raw['Prescription Check'] || 'Not Required',
@@ -1119,9 +1125,9 @@ export class CatalogController {
           imageUrl: raw.imageUrl || raw['Image URL / File Ref'],
           productVerified,
           websiteVisible,
-          posVisible: String(raw.posVisible ?? raw['POS Visible'] ?? 'Yes').toLowerCase() !== 'no',
-          activeStatus: String(raw.activeStatus ?? raw['Active Status'] ?? 'Yes').toLowerCase() !== 'no',
-          isExpiryTracked: String(raw.isExpiryTracked ?? raw['Expiry Tracking'] ?? 'Yes').toLowerCase() !== 'no',
+          posVisible: !isFalsy(raw.posVisible ?? raw['POS Visible']),
+          activeStatus: !isFalsy(raw.activeStatus ?? raw['Active Status']),
+          isExpiryTracked: !isFalsy(raw.isExpiryTracked ?? raw['Expiry Tracking']),
           reorderPoint: Number(raw.reorderPoint ?? raw['Reorder Point'] ?? 5),
         });
       }
@@ -1152,9 +1158,25 @@ export class CatalogController {
         const images = r.imageUrl ? [String(r.imageUrl).trim()] : [];
         const canPublishWeb = r.activeStatus && r.websiteVisible && r.productVerified && r.websitePrice > 0 && images.length > 0;
 
+        let brandId: string | null = null;
+        if (r.brandName) {
+          const bSlug = String(r.brandName).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+          const bRes = await tx.query<{ id: string }>(
+            `INSERT INTO brands (name, slug) VALUES ($1, $2) ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name RETURNING id`,
+            [String(r.brandName).trim(), bSlug],
+          );
+          brandId = bRes.rows[0]?.id || null;
+        }
+
+        let categoryId: string | null = null;
+        if (r.primaryLeafId) {
+          const cRes = await tx.query<{ id: string }>(`SELECT id FROM categories WHERE code = $1 LIMIT 1`, [r.primaryLeafId]);
+          categoryId = cRes.rows[0]?.id || null;
+        }
+
         const pRes = await tx.query<{ id: string }>(
           `INSERT INTO products (
-            sku, parent_product_id, barcode, name, slug, pet_type,
+            sku, parent_product_id, barcode, name, slug, brand_id, category_id, pet_type,
             primary_category_code, subcategory_code, sub_subcategory_code, primary_leaf_id,
             applicable_species_tags, life_stage, breed_size, food_format, health_condition_tags,
             pack_size_value, pack_unit, pack_size, short_description, description, images,
@@ -1162,26 +1184,31 @@ export class CatalogController {
             hsn_code, gst_rate, prescription_check, product_verified, website_visible, pos_visible, active_status,
             is_expiry_tracked, reorder_level, status
           ) VALUES (
-            $1,$2,$3,$4,$5,$6,
-            $7,$8,$9,$10,
-            $11,$12,$13,$14,$15,
-            $16,$17,$18,$19,$20,$21,
-            $22,$23,$24,$25,$26,$27,
-            $28,$29,$30,$31,$32,$33,$34,
-            $35,$36,$37
+            $1,$2,$3,$4,$5,$6,$7,$8,
+            $9,$10,$11,$12,
+            $13,$14,$15,$16,$17,
+            $18,$19,$20,$21,$22,$23,
+            $24,$25,$26,$27,$28,$29,
+            $30,$31,$32,$33,$34,$35,$36,
+            $37,$38,$39
           )
           ON CONFLICT (sku) DO UPDATE SET
             name = EXCLUDED.name,
+            brand_id = COALESCE(EXCLUDED.brand_id, products.brand_id),
+            category_id = COALESCE(EXCLUDED.category_id, products.category_id),
             mrp = EXCLUDED.mrp,
             pos_price = EXCLUDED.pos_price,
             website_price = EXCLUDED.website_price,
             selling_price = EXCLUDED.selling_price,
             sale_price = EXCLUDED.sale_price,
             primary_leaf_id = COALESCE(EXCLUDED.primary_leaf_id, products.primary_leaf_id),
+            hsn_code = COALESCE(EXCLUDED.hsn_code, products.hsn_code),
+            gst_rate = COALESCE(EXCLUDED.gst_rate, products.gst_rate),
             product_verified = EXCLUDED.product_verified,
             website_visible = EXCLUDED.website_visible,
             pos_visible = EXCLUDED.pos_visible,
             active_status = EXCLUDED.active_status,
+            status = EXCLUDED.status,
             updated_at = NOW()
           RETURNING id`,
           [
@@ -1190,6 +1217,8 @@ export class CatalogController {
             r.barcode,
             r.name,
             slug,
+            brandId,
+            categoryId,
             r.primaryCategoryCode === 'CAT' ? 'cat' : 'dog',
             r.primaryCategoryCode || null,
             r.subcategoryCode || null,
@@ -1225,18 +1254,24 @@ export class CatalogController {
           ],
         );
 
-        await tx.query(
+        const varRes = await tx.query<{ id: string }>(
           `INSERT INTO product_variants (
             product_id, parent_product_id, sku, barcode, variant_name,
             pack_size_value, pack_unit, purchase_price, selling_price, sale_price,
-            mrp, pos_price, website_price, product_verified, website_visible, pos_visible,
-            reorder_level, is_default, is_active
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,TRUE,$18)
+            mrp, pos_price, website_price, hsn_code, gst_rate, prescription_check,
+            product_verified, website_visible, pos_visible,
+            stock_on_hand, reorder_level, is_default, is_active
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,TRUE,$22)
           ON CONFLICT (sku) DO UPDATE SET
             mrp = EXCLUDED.mrp, pos_price = EXCLUDED.pos_price, website_price = EXCLUDED.website_price,
             selling_price = EXCLUDED.selling_price, sale_price = EXCLUDED.sale_price,
+            hsn_code = COALESCE(EXCLUDED.hsn_code, product_variants.hsn_code),
+            gst_rate = COALESCE(EXCLUDED.gst_rate, product_variants.gst_rate),
             product_verified = EXCLUDED.product_verified, website_visible = EXCLUDED.website_visible,
-            pos_visible = EXCLUDED.pos_visible, is_active = EXCLUDED.is_active`,
+            pos_visible = EXCLUDED.pos_visible,
+            stock_on_hand = CASE WHEN EXCLUDED.stock_on_hand > 0 THEN EXCLUDED.stock_on_hand ELSE product_variants.stock_on_hand END,
+            is_active = EXCLUDED.is_active
+          RETURNING id`,
           [
             pRes.rows[0].id,
             r.parentProductId,
@@ -1251,13 +1286,26 @@ export class CatalogController {
             r.mrp,
             r.posPrice,
             r.websitePrice,
+            r.hsnCode || null,
+            r.gstRate !== undefined && r.gstRate !== '' ? Number(r.gstRate) : null,
+            r.prescriptionCheck,
             r.productVerified,
             canPublishWeb,
             r.posVisible,
+            r.openingStock || 0,
             r.reorderPoint,
             r.activeStatus,
           ],
         );
+
+        if ((r.openingStock || 0) > 0 && varRes.rows[0]?.id) {
+          await tx.query(
+            `INSERT INTO inventory_batches (variant_id, batch_number, expiry_date, initial_qty, available_qty, purchase_price, status)
+             VALUES ($1, $2, NULL, $3, $3, $4, 'active')
+             ON CONFLICT (variant_id, batch_number) DO UPDATE SET available_qty = EXCLUDED.available_qty, initial_qty = EXCLUDED.initial_qty, status = 'active'`,
+            [varRes.rows[0].id, `CSV-${r.sku}`, r.openingStock, r.purchasePrice || 0],
+          );
+        }
         imported++;
       }
 
@@ -1268,6 +1316,7 @@ export class CatalogController {
       );
     });
 
+    this.realtime.emit('stock_update', { action: 'bulk_csv_import', imported });
     return { imported, rejected: preview.rejectCount, rejects: preview.rejects };
   }
 
