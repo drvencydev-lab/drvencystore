@@ -1061,56 +1061,98 @@ export default function AdminDashboardPage() {
             </div>
           ) : accountsLedger ? (
             <>
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-                <div className="bg-white rounded-2xl border border-slate-200 p-5">
-                  <div className="text-xs text-slate-500">Total Revenue</div>
-                  <div className="text-2xl font-extrabold text-brand-green mt-1 tabular-nums">{formatINR(accountsLedger.summary?.totalRevenue)}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between min-w-0 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Total Revenue</div>
+                  <div className="text-xl lg:text-2xl font-extrabold text-brand-green mt-2 tabular-nums tracking-tight">{formatINR(accountsLedger.summary?.totalRevenue)}</div>
+                  <div className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-100 truncate">
                     POS: {formatINR(accountsLedger.summary?.posRevenue)} • Web: {formatINR(accountsLedger.summary?.onlineRevenue)}
                   </div>
                 </div>
-                <div className="bg-white rounded-2xl border border-emerald-200 p-5">
-                  <div className="text-xs text-emerald-800 font-semibold">Net Cash Flow</div>
-                  <div className="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">{formatINR(accountsLedger.summary?.netCashFlow)}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">{accountsLedger.summary?.totalBills || 0} completed bills</div>
+                <div className="bg-white rounded-2xl border border-emerald-200 p-5 flex flex-col justify-between min-w-0 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Net Cash Flow</div>
+                  <div className="text-xl lg:text-2xl font-extrabold text-slate-900 mt-2 tabular-nums tracking-tight">{formatINR(accountsLedger.summary?.netCashFlow)}</div>
+                  <div className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-100">
+                    {accountsLedger.summary?.totalBills || 0} completed {(accountsLedger.summary?.totalBills || 0) === 1 ? 'bill' : 'bills'}
+                  </div>
                 </div>
-                <div className="bg-white rounded-2xl border border-rose-200 p-5">
-                  <div className="text-xs text-rose-700 font-semibold">Refunds &amp; Expenses</div>
-                  <div className="text-2xl font-extrabold text-rose-700 mt-1 tabular-nums">
+                <div className="bg-white rounded-2xl border border-rose-200 p-5 flex flex-col justify-between min-w-0 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-rose-600">Refunds &amp; Expenses</div>
+                  <div className="text-xl lg:text-2xl font-extrabold text-rose-700 mt-2 tabular-nums tracking-tight">
                     {formatINR(Number(accountsLedger.summary?.totalRefunds || 0) + Number(accountsLedger.summary?.cashExpenses || 0))}
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-1">
+                  <div className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-100 truncate">
                     Refunds: {formatINR(accountsLedger.summary?.totalRefunds)} • Petty: {formatINR(accountsLedger.summary?.cashExpenses)}
                   </div>
                 </div>
-                <div className="bg-white rounded-2xl border border-amber-200 p-5">
-                  <div className="text-xs text-amber-800 font-semibold">Supplier Payables</div>
-                  <div className="text-2xl font-extrabold text-amber-700 mt-1 tabular-nums">{formatINR(accountsLedger.summary?.supplierPayables)}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">Held bills: {accountsLedger.summary?.heldCount || 0} ({formatINR(accountsLedger.summary?.heldValue)})</div>
+                <div className="bg-white rounded-2xl border border-amber-200 p-5 flex flex-col justify-between min-w-0 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700">Supplier Payables</div>
+                  <div className="text-xl lg:text-2xl font-extrabold text-amber-700 mt-2 tabular-nums tracking-tight">{formatINR(accountsLedger.summary?.supplierPayables)}</div>
+                  <div className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-100 truncate">
+                    Held bills: {accountsLedger.summary?.heldCount || 0} ({formatINR(accountsLedger.summary?.heldValue)})
+                  </div>
                 </div>
-                <div className="bg-white rounded-2xl border border-sky-200 p-5">
-                  <div className="text-xs text-brand-blue font-semibold">Edited Bills (Audit)</div>
-                  <div className="text-2xl font-extrabold text-brand-blue mt-1 tabular-nums">{accountsLedger.summary?.editedBillsCount || 0}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">Old &amp; New snapshots saved</div>
+                <div className="bg-white rounded-2xl border border-sky-200 p-5 flex flex-col justify-between min-w-0 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-brand-blue">Edited Bills (Audit)</div>
+                  <div className="text-xl lg:text-2xl font-extrabold text-brand-blue mt-2 tabular-nums tracking-tight">{accountsLedger.summary?.editedBillsCount || 0}</div>
+                  <div className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-100">Old &amp; New snapshots saved</div>
                 </div>
               </div>
 
               {/* Payment Mode Breakdown */}
-              <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3">
-                <h2 className="font-display font-bold text-base text-slate-900">Collections by Payment Mode</h2>
-                <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs">
-                  {(['upi', 'cash', 'debit_card', 'credit_card', 'store_credit', 'razorpay'] as const).map((m) => {
-                    const row = (accountsLedger.paymentBreakdown || []).find((x: any) => x.method === m);
-                    return (
-                      <div key={m} className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/70">
-                        <div className="text-[10px] font-bold uppercase text-slate-400">{m.replace('_', ' ')}</div>
-                        <div className="text-lg font-extrabold text-slate-900 mt-1 tabular-nums">{formatINR(row?.total || 0)}</div>
-                        <div className="text-[11px] text-slate-500">{row?.transactions || 0} transactions</div>
+              {(() => {
+                const modeMeta: Array<{ key: string; label: string; bar: string; badge: string }> = [
+                  { key: 'upi', label: 'UPI', bar: 'bg-brand-blue', badge: 'bg-sky-50 text-brand-blue border-sky-200' },
+                  { key: 'cash', label: 'Cash', bar: 'bg-brand-green', badge: 'bg-emerald-50 text-brand-green-dark border-emerald-200' },
+                  { key: 'debit_card', label: 'Debit Card', bar: 'bg-indigo-500', badge: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
+                  { key: 'credit_card', label: 'Credit Card', bar: 'bg-violet-500', badge: 'bg-violet-50 text-violet-700 border-violet-200' },
+                  { key: 'store_credit', label: 'Store Credit', bar: 'bg-amber-500', badge: 'bg-amber-50 text-amber-800 border-amber-200' },
+                  { key: 'razorpay', label: 'Razorpay Online', bar: 'bg-cyan-600', badge: 'bg-cyan-50 text-cyan-800 border-cyan-200' },
+                ];
+                const grandCollected = (accountsLedger.paymentBreakdown || []).reduce((s: number, r: any) => s + Number(r.total || 0), 0);
+                return (
+                  <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4 shadow-2xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="font-display font-bold text-base text-slate-900">Collections by Payment Mode</h2>
+                        <p className="text-xs text-slate-500">Captured settlements grouped by payment channel</p>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
+                      <div className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-bold text-slate-700 tabular-nums">
+                        Total Collected: <span className="text-slate-950">{formatINR(grandCollected)}</span>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {modeMeta.map((m) => {
+                        const row = (accountsLedger.paymentBreakdown || []).find((x: any) => x.method === m.key);
+                        const amt = Number(row?.total || 0);
+                        const txns = Number(row?.transactions || 0);
+                        const sharePct = grandCollected > 0 ? Math.round((amt / grandCollected) * 100) : 0;
+                        return (
+                          <div key={m.key} className="p-4 rounded-2xl border border-slate-200 bg-slate-50/60 hover:bg-white hover:shadow-xs transition flex flex-col justify-between gap-3 min-w-0">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider border whitespace-nowrap ${m.badge}`}>
+                                {m.label}
+                              </span>
+                              <span className="text-[11px] font-bold text-slate-400 tabular-nums">{sharePct}%</span>
+                            </div>
+                            <div>
+                              <div className="text-2xl font-extrabold text-slate-900 tabular-nums tracking-tight">
+                                {formatINR(amt)}
+                              </div>
+                              <div className="text-xs text-slate-500 mt-0.5">
+                                {txns} {txns === 1 ? 'transaction' : 'transactions'}
+                              </div>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-200/80 overflow-hidden">
+                              <div className={`h-full rounded-full transition-all ${m.bar}`} style={{ width: `${sharePct}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Old vs New Edited Bills Audit Table */}
               <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3">
@@ -1175,21 +1217,21 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              {/* Shifts Reconciliation & Cash Movements */}
-              <div className="grid lg:grid-cols-2 gap-6">
-                <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3">
+              {/* Shifts Reconciliation, Cash Movements & Supplier Payables */}
+              <div className="grid lg:grid-cols-3 gap-6">
+                <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3 shadow-2xs">
                   <h2 className="font-display font-bold text-base text-slate-900">POS Cash Register Shifts</h2>
                   <div className="space-y-2 text-xs max-h-72 overflow-y-auto">
                     {(accountsLedger.shifts || []).map((s: any) => (
                       <div key={s.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-                        <div>
-                          <div className="font-bold text-slate-900">{s.register_name} • {s.cashier_name || 'Cashier'}</div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 truncate">{s.register_name} • {s.cashier_name || 'Cashier'}</div>
                           <div className="text-[11px] text-slate-500">
-                            Opened: {new Date(s.opened_at).toLocaleString('en-IN')} • Status: <strong className="uppercase">{s.status}</strong>
+                            {new Date(s.opened_at).toLocaleDateString('en-IN')} • <strong className="uppercase">{s.status}</strong>
                           </div>
                         </div>
-                        <div className="text-right tabular-nums">
-                          <div className="font-bold text-brand-green">Exp: {formatINR(s.expected_cash)}</div>
+                        <div className="text-right tabular-nums shrink-0">
+                          <div className="font-bold text-brand-green">{formatINR(s.expected_cash)}</div>
                           {s.cash_variance !== null && s.cash_variance !== undefined && (
                             <div className={`text-[11px] font-bold ${Number(s.cash_variance) === 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
                               Var: {formatINR(s.cash_variance)}
@@ -1204,14 +1246,14 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
 
-                <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3">
-                  <h2 className="font-display font-bold text-base text-slate-900">Petty Cash Movements &amp; Supplier Payables</h2>
+                <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3 shadow-2xs">
+                  <h2 className="font-display font-bold text-base text-slate-900">Petty Cash Movements</h2>
                   <div className="space-y-2 text-xs max-h-72 overflow-y-auto">
                     {(accountsLedger.cashMovements || []).map((m: any) => (
                       <div key={m.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="font-bold text-slate-900 capitalize">{m.movement_type} — {m.reason}</div>
-                          <div className="text-[11px] text-slate-500">{m.actor_name || 'Staff'} • {new Date(m.created_at).toLocaleString('en-IN')}</div>
+                          <div className="font-bold text-slate-900 capitalize truncate">{m.movement_type} — {m.reason}</div>
+                          <div className="text-[11px] text-slate-500">{m.actor_name || 'Staff'} • {new Date(m.created_at).toLocaleDateString('en-IN')}</div>
                         </div>
                         <span className={`font-extrabold tabular-nums shrink-0 ${m.movement_type === 'deposit' ? 'text-brand-green' : 'text-rose-600'}`}>
                           {m.movement_type === 'deposit' ? '+' : '-'}{formatINR(m.amount)}
@@ -1220,6 +1262,31 @@ export default function AdminDashboardPage() {
                     ))}
                     {(!accountsLedger.cashMovements || accountsLedger.cashMovements.length === 0) && (
                       <p className="text-slate-400 text-center py-6">No petty cash movements in this period.</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-3 shadow-2xs">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display font-bold text-base text-slate-900">Supplier Payables</h2>
+                    <button type="button" onClick={() => setTab('procurement')} className="text-[11px] font-bold text-brand-blue hover:underline">
+                      Manage →
+                    </button>
+                  </div>
+                  <div className="space-y-2 text-xs max-h-72 overflow-y-auto">
+                    {(accountsLedger.suppliers || []).map((sup: any) => (
+                      <div key={sup.id} className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 truncate">{sup.company_name || sup.name}</div>
+                          <div className="text-[11px] text-slate-500">{sup.payment_terms || 'Net 30'} • {sup.phone}</div>
+                        </div>
+                        <span className={`font-extrabold tabular-nums shrink-0 ${Number(sup.outstanding_balance || 0) > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                          {formatINR(sup.outstanding_balance || 0)}
+                        </span>
+                      </div>
+                    ))}
+                    {(!accountsLedger.suppliers || accountsLedger.suppliers.length === 0) && (
+                      <p className="text-slate-400 text-center py-6">No suppliers added yet.</p>
                     )}
                   </div>
                 </div>
@@ -1256,6 +1323,12 @@ export default function AdminDashboardPage() {
                         <span className="font-semibold tabular-nums shrink-0">{formatINR(it.lineTotal ?? it.line_total ?? 0)}</span>
                       </div>
                     ))}
+                    {Number(selectedEditedAudit.old_values?.discountAmount || 0) > 0 && (
+                      <div className="flex justify-between gap-2 text-[11px] text-amber-700 pt-1 border-t border-slate-100">
+                        <span>Bill Discount</span>
+                        <span className="font-semibold tabular-nums">- {formatINR(selectedEditedAudit.old_values.discountAmount)}</span>
+                      </div>
+                    )}
                   </div>
                   <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-2">
                     <div className="flex justify-between font-extrabold border-b border-emerald-200/60 pb-2">
@@ -1268,6 +1341,12 @@ export default function AdminDashboardPage() {
                         <span className="font-semibold tabular-nums shrink-0">{formatINR(it.lineTotal ?? it.line_total ?? 0)}</span>
                       </div>
                     ))}
+                    {Number(selectedEditedAudit.new_values?.discountAmount || 0) > 0 && (
+                      <div className="flex justify-between gap-2 text-[11px] text-amber-800 pt-1 border-t border-emerald-200/60">
+                        <span>Bill Discount</span>
+                        <span className="font-semibold tabular-nums">- {formatINR(selectedEditedAudit.new_values.discountAmount)}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="flex justify-end">
