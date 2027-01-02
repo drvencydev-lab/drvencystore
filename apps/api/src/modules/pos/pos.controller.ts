@@ -725,6 +725,335 @@ export class PosController {
   }
 
   @Roles('super_admin', 'business_owner', 'store_manager', 'cashier', 'accountant')
+  @Get('bills')
+  async listBills(
+    @Query('search') search?: string,
+    @Query('range') range?: string,
+    @Query('status') status?: string,
+    @Query('limit') limitStr?: string,
+  ) {
+    const params: any[] = [];
+    const conds: string[] = [`o.source = 'pos'`];
+
+    if (range === 'today') {
+      conds.push(`o.created_at::date = CURRENT_DATE`);
+    } else if (range === 'yesterday') {
+      conds.push(`o.created_at::date = CURRENT_DATE - INTERVAL '1 day'`);
+    } else if (range === '7d') {
+      conds.push(`o.created_at >= NOW() - INTERVAL '7 days'`);
+    } else if (range === '30d') {
+      conds.push(`o.created_at >= NOW() - INTERVAL '30 days'`);
+    }
+
+    if (status && status !== 'all') {
+      params.push(status);
+      conds.push(`o.status = $${params.length}`);
+    }
+
+    if (search?.trim()) {
+      params.push(`%${search.trim()}%`);
+      const idx = params.length;
+      conds.push(
+        `(o.invoice_number ILIKE $${idx} OR o.order_number ILIKE $${idx} OR COALESCE(c.full_name,'') ILIKE $${idx} OR COALESCE(c.phone,'') ILIKE $${idx} OR EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND (oi.product_name ILIKE $${idx} OR oi.sku ILIKE $${idx})))`,
+      );
+    }
+
+    const limit = Math.min(100, Math.max(10, Number(limitStr || 50)));
+    params.push(limit);
+
+    const { rows } = await this.db.query(
+      `SELECT o.id, o.order_number, o.invoice_number, o.status, o.payment_status,
+              o.subtotal, o.discount_amount, o.tax_amount, o.shipping_charge, o.total_amount,
+              o.notes, o.created_at, o.updated_at,
+              c.full_name AS customer_name, c.phone AS customer_phone,
+              u.full_name AS cashier_name,
+              COALESCE((
+                SELECT json_agg(json_build_object(
+                  'variantId', oi.variant_id,
+                  'sku', oi.sku,
+                  'productName', oi.product_name,
+                  'variantName', oi.variant_name,
+                  'quantity', oi.quantity,
+                  'unitPrice', oi.unit_price,
+                  'discountAmount', oi.discount_amount,
+                  'lineTotal', oi.line_total
+                ))
+                FROM order_items oi WHERE oi.order_id = o.id
+              ), '[]'::json) AS items,
+              COALESCE((
+                SELECT json_agg(json_build_object(
+                  'method', op.method,
+                  'amount', op.amount,
+                  'reference', op.gateway_payment_id
+                ))
+                FROM order_payments op WHERE op.order_id = o.id AND op.status = 'captured'
+              ), '[]'::json) AS payments
+       FROM orders o
+       LEFT JOIN customers c ON c.id = o.customer_id
+       LEFT JOIN users u ON u.id = o.cashier_id
+       WHERE ${conds.join(' AND ')}
+       ORDER BY o.created_at DESC
+       LIMIT $${params.length}`,
+      params,
+    );
+    return { bills: rows };
+  }
+
+  @Roles('super_admin', 'business_owner', 'store_manager', 'cashier')
+  @Post('bills/:id/edit')
+  async editBill(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      items: Array<{ variantId: string; sku?: string; quantity: number }>;
+      reason?: string;
+      adjustmentMethod?: 'cash' | 'upi' | 'debit_card' | 'credit_card' | 'store_credit';
+      adjustmentReference?: string;
+      shiftId?: string;
+    },
+  ) {
+    if (!Array.isArray(body?.items) || body.items.length === 0) {
+      throw new BadRequestException('Edited bill must have at least one item. Use Return for full refunds.');
+    }
+
+    return this.db.transaction(async (tx) => {
+      const oRes = await tx.query(`SELECT * FROM orders WHERE id::text = $1 AND source = 'pos' FOR UPDATE`, [id]);
+      const origOrder = oRes.rows[0];
+      if (!origOrder) throw new NotFoundException('POS bill not found');
+      if (origOrder.status === 'returned' || origOrder.status === 'cancelled') {
+        throw new BadRequestException(`Cannot edit a ${origOrder.status} bill`);
+      }
+
+      const settings = (await tx.query(`SELECT * FROM store_settings LIMIT 1`)).rows[0];
+      const taxEnabled = Boolean(settings?.tax_registration_enabled);
+
+      let actorId: string | null = req.user?.sub || null;
+      if (actorId || req.user?.email) {
+        const uRes = await tx.query<{ id: string }>(
+          `SELECT id FROM users WHERE id::text = $1 OR ($2 <> '' AND LOWER(email) = LOWER($2))
+           ORDER BY CASE WHEN id::text = $1 THEN 0 ELSE 1 END LIMIT 1`,
+          [actorId || '', req.user?.email || ''],
+        );
+        actorId = uRes.rows[0]?.id || null;
+      }
+
+      // 1. Load original items and compute per-variant quantity deltas
+      const oldItemsRes = await tx.query<{ variant_id: string; quantity: number; product_name: string }>(
+        `SELECT variant_id, quantity, product_name FROM order_items WHERE order_id = $1`,
+        [origOrder.id],
+      );
+      const oldQtyByVariant = new Map<string, number>();
+      for (const oi of oldItemsRes.rows) {
+        oldQtyByVariant.set(oi.variant_id, (oldQtyByVariant.get(oi.variant_id) || 0) + Number(oi.quantity));
+      }
+
+      // 2. Resolve all requested new items and merge duplicate variantIds
+      const newQtyByVariant = new Map<string, { qty: number; v: any }>();
+      for (const reqItem of body.items) {
+        const qty = Number(reqItem.quantity);
+        if (!Number.isFinite(qty) || qty <= 0) throw new BadRequestException('Item quantity must be > 0');
+        const vRes = await tx.query(
+          `SELECT v.*, p.id AS p_id, p.name AS product_name, p.is_expiry_tracked,
+                  COALESCE(v.gst_rate, p.gst_rate, tr.rate_percent, 0) AS tax_rate,
+                  COALESCE(tr.is_inclusive, TRUE) AS tax_inclusive
+           FROM product_variants v
+           JOIN products p ON p.id = v.product_id
+           LEFT JOIN tax_rules tr ON tr.id = p.tax_rule_id
+           WHERE v.id::text = $1 OR ($2 <> '' AND v.sku = $2)
+           ORDER BY CASE WHEN v.id::text = $1 THEN 0 ELSE 1 END
+           LIMIT 1
+           FOR UPDATE OF v`,
+          [reqItem.variantId, reqItem.sku || ''],
+        );
+        const v = vRes.rows[0];
+        if (!v) throw new BadRequestException(`Variant ${reqItem.variantId} not found`);
+        const existing = newQtyByVariant.get(v.id);
+        if (existing) existing.qty += qty;
+        else newQtyByVariant.set(v.id, { qty, v });
+      }
+
+      // 3. Restock removed or reduced quantities first
+      const editRef = `EDIT-${origOrder.invoice_number || origOrder.order_number}`;
+      for (const [varId, oldQty] of oldQtyByVariant.entries()) {
+        const newQty = newQtyByVariant.get(varId)?.qty || 0;
+        const restockQty = oldQty - newQty;
+        if (restockQty > 0) {
+          const vUpd = await tx.query<{ stock_on_hand: number }>(
+            `UPDATE product_variants SET stock_on_hand = stock_on_hand + $2 WHERE id = $1 RETURNING stock_on_hand`,
+            [varId, restockQty],
+          );
+          await tx.query(
+            `UPDATE inventory_batches
+             SET available_qty = available_qty + $2, status = 'active'
+             WHERE id = (
+               SELECT id FROM inventory_batches WHERE variant_id = $1 ORDER BY received_at DESC LIMIT 1
+             )`,
+            [varId, restockQty],
+          );
+          await tx.query(
+            `INSERT INTO stock_movements (variant_id, movement_type, quantity_delta, balance_after, reference_type, reference_id, notes, actor_id)
+             VALUES ($1,'return_restock',$2,$3,'pos_bill_edit',$4,$5,$6)`,
+            [varId, restockQty, vUpd.rows[0].stock_on_hand, editRef, body.reason || 'POS bill edited', actorId],
+          );
+        }
+      }
+
+      // 4. Deduct added or increased quantities via FEFO
+      let newSubtotal = 0;
+      let newTotalTax = 0;
+      let newExclusiveTax = 0;
+      const newLineItems: any[] = [];
+
+      for (const [varId, { qty, v }] of newQtyByVariant.entries()) {
+        const oldQty = oldQtyByVariant.get(varId) || 0;
+        const extraQty = qty - oldQty;
+        if (extraQty > 0) {
+          const avail = Number(v.stock_on_hand) - Number(v.stock_reserved || 0);
+          if (avail < extraQty) {
+            throw new BadRequestException(`Insufficient stock for ${v.product_name} (${v.variant_name}). Available: ${Math.max(0, avail)}`);
+          }
+          const okRes = await tx.query<{ ok: boolean }>(
+            `SELECT commit_stock_fefo($1, $2, 'sale_pos', 'pos_bill_edit', $3, $4, FALSE) AS ok`,
+            [v.id, extraQty, editRef, actorId],
+          );
+          if (!okRes.rows[0]?.ok) {
+            throw new BadRequestException(`Insufficient stock for ${v.product_name}`);
+          }
+        }
+
+        const unitPrice = Number(v.pos_price ?? v.sale_price ?? v.selling_price);
+        const netLine = Number((unitPrice * qty).toFixed(2));
+        const rate = taxEnabled ? Number(v.tax_rate || 0) : 0;
+        const lineTax = rate > 0
+          ? (v.tax_inclusive ? Number((netLine - netLine / (1 + rate / 100)).toFixed(2)) : Number(((netLine * rate) / 100).toFixed(2)))
+          : 0;
+        newSubtotal += netLine;
+        newTotalTax += lineTax;
+        if (!v.tax_inclusive) newExclusiveTax += lineTax;
+        newLineItems.push({
+          productId: v.p_id,
+          variantId: v.id,
+          sku: v.sku,
+          productName: v.product_name,
+          variantName: v.variant_name,
+          quantity: qty,
+          unitPrice,
+          discountAmount: 0,
+          taxAmount: lineTax,
+          lineTotal: v.tax_inclusive ? netLine : Number((netLine + lineTax).toFixed(2)),
+        });
+      }
+
+      // 5. Replace order_items and recalculate totals
+      await tx.query(`DELETE FROM order_items WHERE order_id = $1`, [origOrder.id]);
+      for (const li of newLineItems) {
+        await tx.query(
+          `INSERT INTO order_items (order_id, product_id, variant_id, sku, product_name, variant_name, quantity, unit_price, discount_amount, tax_amount, line_total)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [origOrder.id, li.productId, li.variantId, li.sku, li.productName, li.variantName, li.quantity, li.unitPrice, li.discountAmount, li.taxAmount, li.lineTotal],
+        );
+      }
+
+      const origDiscount = Number(origOrder.discount_amount || 0);
+      const effectiveDiscount = Math.min(origDiscount, newSubtotal);
+      const deliveryCharge = Number(origOrder.shipping_charge || 0);
+      const newTotal = Math.max(0, Number((newSubtotal + newExclusiveTax - effectiveDiscount + deliveryCharge).toFixed(2)));
+      const oldTotal = Number(origOrder.total_amount || 0);
+      const diff = Number((newTotal - oldTotal).toFixed(2));
+      const adjMethod = body.adjustmentMethod || 'cash';
+      const adjRef = body.adjustmentReference?.trim() || null;
+
+      let resolvedShiftId: string | null = body.shiftId || null;
+      if (resolvedShiftId) {
+        const s = await tx.query<{ id: string }>(`SELECT id FROM pos_shifts WHERE id::text = $1 AND status = 'open' LIMIT 1`, [resolvedShiftId]);
+        resolvedShiftId = s.rows[0]?.id || null;
+      }
+
+      // 6. Settle balance difference (collect extra or refund difference)
+      if (diff > 0.009) {
+        await tx.query(
+          `INSERT INTO order_payments (order_id, method, amount, status, gateway_payment_id, verified_server_side)
+           VALUES ($1,$2,$3,'captured',$4,TRUE)`,
+          [origOrder.id, adjMethod, diff, adjRef],
+        );
+        if (resolvedShiftId) {
+          const cAdd = adjMethod === 'cash' ? diff : 0;
+          const uAdd = adjMethod === 'upi' ? diff : 0;
+          const cardAdd = adjMethod === 'debit_card' || adjMethod === 'credit_card' ? diff : 0;
+          await tx.query(
+            `UPDATE pos_shifts SET cash_sales = cash_sales + $2, upi_sales = upi_sales + $3, card_sales = card_sales + $4, expected_cash = expected_cash + $2 WHERE id = $1`,
+            [resolvedShiftId, cAdd, uAdd, cardAdd],
+          );
+        }
+      } else if (diff < -0.009) {
+        const refundAmt = Math.abs(diff);
+        if (adjMethod === 'store_credit' && origOrder.customer_id) {
+          await tx.query(`UPDATE customers SET store_credit = store_credit + $2 WHERE id = $1`, [origOrder.customer_id, refundAmt]);
+        } else if (adjMethod === 'cash' && resolvedShiftId) {
+          await tx.query(
+            `UPDATE pos_shifts SET expected_cash = expected_cash - $2, cash_expenses = cash_expenses + $2 WHERE id = $1`,
+            [resolvedShiftId, refundAmt],
+          );
+          await tx.query(
+            `INSERT INTO pos_cash_movements (shift_id, movement_type, amount, reason, actor_id)
+             VALUES ($1,'expense',$2,$3,$4)`,
+            [resolvedShiftId, refundAmt, `Bill edit refund (${origOrder.invoice_number})`, actorId],
+          );
+        }
+      }
+
+      if (origOrder.customer_id && Math.abs(diff) > 0.009) {
+        await tx.query(`UPDATE customers SET lifetime_value = GREATEST(0, lifetime_value + $2) WHERE id = $1`, [origOrder.customer_id, diff]);
+      }
+
+      const editStamp = `Edited ${new Date().toLocaleDateString('en-IN')}${body.reason?.trim() ? `: ${body.reason.trim()}` : ''} (${diff > 0 ? `+₹${diff}` : diff < 0 ? `-₹${Math.abs(diff)}` : 'Even Exchange'})`;
+      const updatedNotes = [origOrder.notes, editStamp].filter(Boolean).join(' | ');
+
+      const updatedOrderRes = await tx.query(
+        `UPDATE orders
+         SET subtotal = $2, discount_amount = $3, tax_amount = $4, total_amount = $5, notes = $6, updated_at = NOW()
+         WHERE id = $1 RETURNING *`,
+        [origOrder.id, newSubtotal, effectiveDiscount, newTotalTax, newTotal, updatedNotes],
+      );
+
+      await tx.query(
+        `INSERT INTO audit_logs (actor_id, actor_role, action, entity_type, entity_id, old_values, new_values)
+         VALUES ($1,$2,'edit_pos_bill','order',$3,$4,$5)`,
+        [
+          actorId,
+          req.user.roles?.[0] || 'staff',
+          origOrder.id,
+          JSON.stringify({ totalAmount: oldTotal, items: oldItemsRes.rows }),
+          JSON.stringify({ totalAmount: newTotal, diff, reason: body.reason || null }),
+        ],
+      );
+
+      const paymentsRes = await tx.query(
+        `SELECT method, amount, status, gateway_payment_id AS reference FROM order_payments WHERE order_id = $1`,
+        [origOrder.id],
+      );
+      const custInfo = origOrder.customer_id
+        ? (await tx.query(`SELECT full_name, phone FROM customers WHERE id = $1`, [origOrder.customer_id])).rows[0] || null
+        : null;
+
+      this.realtime.emit('pos_sale', { action: 'edit_bill', invoiceNumber: origOrder.invoice_number, totalAmount: newTotal });
+
+      return {
+        order: {
+          ...updatedOrderRes.rows[0],
+          customer_name: custInfo?.full_name || null,
+          customer_phone: custInfo?.phone || null,
+        },
+        items: newLineItems,
+        payments: paymentsRes.rows,
+        store: settings,
+        diff,
+      };
+    });
+  }
+
+  @Roles('super_admin', 'business_owner', 'store_manager', 'cashier', 'accountant')
   @Get('bills/:id')
   async getBillForReprint(@Param('id') id: string) {
     const [oRes, iRes, pRes, sRes] = await Promise.all([

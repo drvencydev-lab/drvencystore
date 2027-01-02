@@ -7,14 +7,18 @@ import {
   Barcode,
   Camera,
   CheckCircle2,
+  Clock,
   CloudOff,
   CreditCard,
   Download,
   FileText,
+  History,
   LogOut,
   MessageCircle,
   PauseCircle,
+  Pencil,
   PlayCircle,
+  Plus,
   Printer,
   QrCode,
   RefreshCw,
@@ -25,6 +29,7 @@ import {
   Trash2,
   UserCheck,
   UserPlus,
+  Users,
   Wallet,
   Wifi,
   X,
@@ -166,12 +171,43 @@ export default function PosPage() {
   const [cameraError, setCameraError] = useState('');
   const videoRef = useRef<HTMLVideoElement>(null);
 
+  // Bill History, Edit Bill & Held Bills Drawer
+  const [showBillHistory, setShowBillHistory] = useState(false);
+  const [billHistory, setBillHistory] = useState<any[]>([]);
+  const [billHistoryLoading, setBillHistoryLoading] = useState(false);
+  const [billHistorySearch, setBillHistorySearch] = useState('');
+  const [billHistoryRange, setBillHistoryRange] = useState<'today' | 'yesterday' | '7d' | 'all'>('all');
+  const [showHeldModal, setShowHeldModal] = useState(false);
+
+  // POS Customers Directory & Purchase History Modal
+  const [showCustomersModal, setShowCustomersModal] = useState(false);
+  const [crmCustomers, setCrmCustomers] = useState<any[]>([]);
+  const [crmCustomersLoading, setCrmCustomersLoading] = useState(false);
+  const [crmCustomerSearch, setCrmCustomerSearch] = useState('');
+
+  // POS Live Sales & Payment Breakdown Report Modal
+  const [showSalesReportModal, setShowSalesReportModal] = useState(false);
+  const [posReportRange, setPosReportRange] = useState<'today' | 'yesterday' | '7d' | '30d' | 'all'>('today');
+  const [posSalesReport, setPosSalesReport] = useState<any>(null);
+  const [posSalesReportLoading, setPosSalesReportLoading] = useState(false);
+
+  const [editingBill, setEditingBill] = useState<any>(null);
+  const [editBillItems, setEditBillItems] = useState<Array<{ variantId: string; sku: string; productName: string; variantName: string; quantity: number; unitPrice: number }>>([]);
+  const [editAddSearch, setEditAddSearch] = useState('');
+  const [editReason, setEditReason] = useState('Customer item exchange / edit');
+  const [editAdjMethod, setEditAdjMethod] = useState<'cash' | 'upi' | 'debit_card' | 'credit_card' | 'store_credit'>('cash');
+  const [editAdjRef, setEditAdjRef] = useState('');
+  const [savingBillEdit, setSavingBillEdit] = useState(false);
+
   const barcodeRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const holdRef = useRef<() => void>(() => {});
   const checkoutRef = useRef<() => void>(() => {});
 
   const token = session?.token;
+  const isPosStaff = Boolean(
+    session && session.user.roles.some((r) => ['super_admin', 'business_owner', 'store_manager', 'cashier'].includes(r)),
+  );
 
   const showToast = (text: string, tone: 'info' | 'ok' | 'error' = 'info') => {
     setMsg({ text, tone });
@@ -181,7 +217,7 @@ export default function PosPage() {
   };
 
   const loadPosData = async () => {
-    if (!token) return;
+    if (!token || !isPosStaff) return;
     try {
       const [d, p, h] = await Promise.all([
         apiFetch('/api/v1/pos/dashboard', { token }),
@@ -328,6 +364,11 @@ export default function PosPage() {
         setShowPwaHelp(false);
         setShowPrinterModal(false);
         setShowCameraScanner(false);
+        setShowBillHistory(false);
+        setShowHeldModal(false);
+        setShowCustomersModal(false);
+        setShowSalesReportModal(false);
+        setEditingBill(null);
         setShiftReport(null);
         setCustomerMatches([]);
       }
@@ -423,7 +464,59 @@ export default function PosPage() {
     return Array.from(cats.entries());
   }, [products]);
 
-  if (!session || !session.user.roles.some((r) => ['super_admin', 'business_owner', 'store_manager', 'cashier'].includes(r))) {
+  const loadBillHistory = async (searchVal = billHistorySearch, rangeVal = billHistoryRange) => {
+    if (!token || !isPosStaff) return;
+    setBillHistoryLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (searchVal.trim()) params.set('search', searchVal.trim());
+      if (rangeVal && rangeVal !== 'all') params.set('range', rangeVal);
+      params.set('limit', '60');
+      const res = await apiFetch(`/api/v1/pos/bills?${params.toString()}`, { token });
+      setBillHistory(res.bills || []);
+    } catch (err: any) {
+      showToast(err.message || 'Could not load bill history', 'error');
+    } finally {
+      setBillHistoryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!showSalesReportModal || !token || !isPosStaff) return;
+    setPosSalesReportLoading(true);
+    apiFetch(`/api/v1/analytics/sales-report?range=${posReportRange}&source=pos`, { token })
+      .then(setPosSalesReport)
+      .catch(() => setPosSalesReport(null))
+      .finally(() => setPosSalesReportLoading(false));
+  }, [showSalesReportModal, posReportRange, token, isPosStaff]);
+
+  useEffect(() => {
+    if (!showCustomersModal || !token || !isPosStaff) return;
+    setCrmCustomersLoading(true);
+    const t = setTimeout(async () => {
+      try {
+        const q = crmCustomerSearch.trim();
+        const url = q ? `/api/v1/crm/customers?search=${encodeURIComponent(q)}` : '/api/v1/crm/customers';
+        const res = await apiFetch(url, { token });
+        setCrmCustomers(res.customers || []);
+      } catch {
+        setCrmCustomers([]);
+      } finally {
+        setCrmCustomersLoading(false);
+      }
+    }, 180);
+    return () => clearTimeout(t);
+  }, [showCustomersModal, crmCustomerSearch, token, isPosStaff]);
+
+  useEffect(() => {
+    if (!showBillHistory || !token || !isPosStaff) return;
+    const t = setTimeout(() => {
+      loadBillHistory(billHistorySearch, billHistoryRange);
+    }, 180);
+    return () => clearTimeout(t);
+  }, [showBillHistory, billHistorySearch, billHistoryRange, token, isPosStaff]);
+
+  if (!session || !isPosStaff) {
     return (
       <StaffLoginForm
         title="Retail POS Counter Login"
@@ -670,6 +763,40 @@ export default function PosPage() {
   };
 
   const resumeHeldBill = async (hb: any) => {
+    // Safe switch: if cashier already has items in the current bill, auto-hold them first so nothing is lost
+    if (cart.length > 0) {
+      const autoLabel =
+        customerName.trim() ||
+        customerPhone.trim() ||
+        `Auto-Hold ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
+      try {
+        const saved = await apiFetch('/api/v1/pos/held-bills', {
+          method: 'POST',
+          token,
+          body: JSON.stringify({
+            label: autoLabel,
+            shiftId: dash?.activeShift?.id,
+            customerId: selectedCustomer?.id || undefined,
+            payload: {
+              cart,
+              customerName,
+              customerPhone,
+              selectedCustomer,
+              billDiscount,
+              deliveryCharge,
+              appliedCoupon,
+              grandTotal,
+            },
+          }),
+        });
+        if (saved?.heldBill) {
+          setHeldBills((prev) => [saved.heldBill, ...prev.filter((x) => x.id !== hb.id && x.id !== saved.heldBill.id)]);
+        }
+      } catch {}
+    } else {
+      setHeldBills((prev) => prev.filter((x) => x.id !== hb.id));
+    }
+
     const p = parseHeldPayload(hb.payload);
     setCart(Array.isArray(p.cart) ? p.cart : []);
     setSelectedCustomer(p.selectedCustomer || null);
@@ -679,13 +806,100 @@ export default function PosPage() {
     setDeliveryCharge(Number(p.deliveryCharge || 0));
     setAppliedCoupon(p.appliedCoupon || null);
     setCouponInput(p.appliedCoupon?.code || '');
-    setHeldBills((prev) => prev.filter((x) => x.id !== hb.id));
+    setShowHeldModal(false);
     setMobileTab('bill');
-    showToast(`Resumed held bill "${hb.label}".`, 'ok');
+    showToast(
+      cart.length > 0
+        ? `Previous bill auto-held. Resumed "${hb.label}".`
+        : `Resumed held bill "${hb.label}".`,
+      'ok',
+    );
     try {
       await apiFetch(`/api/v1/pos/held-bills/${hb.id}`, { method: 'DELETE', token });
       loadPosData();
     } catch {}
+  };
+
+  const exportPosReportCsv = () => {
+    if (!posSalesReport?.orders?.length) return;
+    const header = 'Invoice,Status,Customer,Phone,Cashier,Payment Methods,Discount,Tax,Total,Date';
+    const rows = posSalesReport.orders.map((o: any) =>
+      [
+        o.invoice_number || o.order_number || '',
+        o.status || '',
+        `"${String(o.customer_name || 'Walk-in').replace(/"/g, '""')}"`,
+        o.customer_phone || '',
+        `"${String(o.cashier_name || '').replace(/"/g, '""')}"`,
+        `"${String(o.payment_methods || '').replace(/"/g, '""')}"`,
+        Number(o.discount_amount || 0).toFixed(2),
+        Number(o.tax_amount || 0).toFixed(2),
+        Number(o.total_amount || 0).toFixed(2),
+        new Date(o.created_at).toISOString(),
+      ].join(','),
+    );
+    const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `drvenky-pos-report-${posReportRange}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const openEditBillModal = (bill: any) => {
+    setEditingBill(bill);
+    setEditBillItems(
+      (bill.items || []).map((it: any) => ({
+        variantId: it.variantId,
+        sku: it.sku,
+        productName: it.productName,
+        variantName: it.variantName || 'Standard',
+        quantity: Number(it.quantity || 1),
+        unitPrice: Number(it.unitPrice || 0),
+      })),
+    );
+    setEditAddSearch('');
+    setEditReason('Customer item exchange / edit');
+    setEditAdjMethod('cash');
+    setEditAdjRef('');
+  };
+
+  const handleSaveEditedBill = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingBill || !editBillItems.length || savingBillEdit) return;
+    setSavingBillEdit(true);
+    try {
+      const res = await apiFetch(`/api/v1/pos/bills/${editingBill.id}/edit`, {
+        method: 'POST',
+        token,
+        body: JSON.stringify({
+          items: editBillItems.map((it) => ({
+            variantId: it.variantId,
+            sku: it.sku,
+            quantity: it.quantity,
+          })),
+          reason: editReason.trim() || 'POS bill edited',
+          adjustmentMethod: editAdjMethod,
+          adjustmentReference: editAdjRef.trim() || undefined,
+          shiftId: dash?.activeShift?.id,
+        }),
+      });
+      const diffTxt =
+        res.diff > 0
+          ? `Collected +${formatINR(res.diff)}`
+          : res.diff < 0
+            ? `Refunded ${formatINR(Math.abs(res.diff))}`
+            : 'Even exchange';
+      showToast(`Bill ${res.order.invoice_number} updated (${diffTxt}).`, 'ok');
+      setEditingBill(null);
+      setShowBillHistory(false);
+      setReceipt(res);
+      loadPosData();
+    } catch (err: any) {
+      showToast(err.message || 'Could not update bill', 'error');
+    } finally {
+      setSavingBillEdit(false);
+    }
   };
 
   const deleteHeldBill = async (hb: any) => {
@@ -1184,6 +1398,40 @@ export default function PosPage() {
                 </button>
               </>
             )}
+            <button
+              type="button"
+              onClick={() => setShowBillHistory(true)}
+              className="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+              title="Search past bills, reprint, or edit items"
+            >
+              <History className="w-3.5 h-3.5" /> Bill History
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSalesReportModal(true)}
+              className="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+              title="Live POS sales summary, UPI/Cash/Card breakdown & CSV export"
+            >
+              <FileText className="w-3.5 h-3.5" /> Sales Report
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCustomersModal(true)}
+              className="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+              title="Browse saved customers, pets, credit & purchase history"
+            >
+              <Users className="w-3.5 h-3.5" /> Customers
+            </button>
+            {heldBills.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowHeldModal(true)}
+                className="px-2.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold inline-flex items-center gap-1 whitespace-nowrap shadow-xs"
+                title="View all held bills & items"
+              >
+                <PauseCircle className="w-3.5 h-3.5" /> Held ({heldBills.length})
+              </button>
+            )}
             <button onClick={() => setShowReturn(!showReturn)} className="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 inline-flex items-center gap-1 whitespace-nowrap">
               <RotateCcw className="w-3.5 h-3.5" /> Return
             </button>
@@ -1216,6 +1464,7 @@ export default function PosPage() {
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar text-[11px] pt-1 border-t border-white/10">
           <div className="px-2.5 py-1 rounded-lg bg-white/10 whitespace-nowrap">Today: <strong>{formatINR(dash?.kpis?.todays_sales)}</strong></div>
           <div className="px-2.5 py-1 rounded-lg bg-white/10 whitespace-nowrap">Bills: <strong>{dash?.kpis?.total_transactions || 0}</strong></div>
+          <div className="px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-200 whitespace-nowrap">Held: <strong>{heldBills.length}</strong></div>
           <div className="px-2.5 py-1 rounded-lg bg-white/10 whitespace-nowrap">Cash: <strong>{formatINR(dash?.collections?.cash)}</strong></div>
           <div className="px-2.5 py-1 rounded-lg bg-white/10 whitespace-nowrap">UPI: <strong>{formatINR(dash?.collections?.upi)}</strong></div>
           <div className="px-2.5 py-1 rounded-lg bg-white/10 whitespace-nowrap">Card: <strong>{formatINR(dash?.collections?.card)}</strong></div>
@@ -1405,7 +1654,16 @@ export default function PosPage() {
 
           {dash?.recentBills?.length > 0 && (
             <div className="bg-white rounded-2xl border border-slate-200 p-3">
-              <div className="text-xs font-bold text-slate-700 mb-2">Recent Counter Bills (1-Click Reprint)</div>
+              <div className="flex items-center justify-between mb-2">
+                <div className="text-xs font-bold text-slate-700">Recent Counter Bills (1-Click Reprint)</div>
+                <button
+                  type="button"
+                  onClick={() => setShowBillHistory(true)}
+                  className="text-[11px] font-bold text-brand-blue hover:underline"
+                >
+                  View All / Edit Bills →
+                </button>
+              </div>
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
                 {dash.recentBills.slice(0, 8).map((b: any) => (
                   <button
@@ -1416,19 +1674,6 @@ export default function PosPage() {
                     <Printer className="w-3 h-3 text-slate-500" />
                     <span className="font-mono">{b.invoice_number}</span>
                     <span className="font-bold text-brand-green">{formatINR(b.total_amount)}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {heldBills.length > 0 && (
-            <div className="bg-white rounded-2xl border border-slate-200 p-3">
-              <div className="text-xs font-bold text-slate-700 mb-2">Held Bills ({heldBills.length})</div>
-              <div className="flex flex-wrap gap-2">
-                {heldBills.map((hb) => (
-                  <button key={hb.id} onClick={() => resumeHeldBill(hb)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900">
-                    <PlayCircle className="w-3.5 h-3.5" /> {hb.label}
                   </button>
                 ))}
               </div>
@@ -1464,35 +1709,70 @@ export default function PosPage() {
               </div>
             </div>
 
-            {/* Active Held Bills Banner right in Billing Panel */}
+            {/* Active Held Bills Banner right in Billing Panel — with Item Preview & Total */}
             {heldBills.length > 0 && (
-              <div className="rounded-2xl bg-amber-50 border border-amber-200 p-2.5 space-y-1.5">
-                <div className="text-[11px] font-extrabold text-amber-900 uppercase tracking-wide">
-                  Held Bills ({heldBills.length}) — Click to Resume
+              <div className="rounded-2xl bg-amber-50 border border-amber-300 p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-extrabold text-amber-950 uppercase tracking-wide flex items-center gap-1.5">
+                    <PauseCircle className="w-3.5 h-3.5 text-amber-600" />
+                    Held Bills ({heldBills.length})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowHeldModal(true)}
+                    className="text-[11px] font-bold text-amber-800 hover:underline"
+                  >
+                    Expand All
+                  </button>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="space-y-1.5 max-h-32 overflow-y-auto">
                   {heldBills.map((hb) => {
                     const p = parseHeldPayload(hb.payload);
-                    const count = Array.isArray(p.cart) ? p.cart.reduce((s: number, it: any) => s + Number(it.quantity || 1), 0) : 0;
+                    const heldCart: any[] = Array.isArray(p.cart) ? p.cart : [];
+                    const totalUnits = heldCart.reduce((s, it) => s + Number(it.quantity || 1), 0);
+                    const itemsSummary = heldCart
+                      .slice(0, 3)
+                      .map((it) => `${it.productName} ×${it.quantity}`)
+                      .join(' • ');
+                    const moreCount = Math.max(0, heldCart.length - 3);
+                    const heldTime = hb.created_at
+                      ? new Date(hb.created_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+                      : '';
                     return (
-                      <div key={hb.id} className="inline-flex items-center rounded-xl bg-white border border-amber-300 overflow-hidden shadow-xs">
-                        <button
-                          type="button"
-                          onClick={() => resumeHeldBill(hb)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-amber-950 hover:bg-amber-100 transition"
-                        >
-                          <PlayCircle className="w-3.5 h-3.5 text-amber-600" />
-                          <span>{hb.label}</span>
-                          {count > 0 && <span className="text-[10px] text-amber-700 font-semibold">({count})</span>}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteHeldBill(hb)}
-                          title="Delete held bill"
-                          className="px-1.5 py-1.5 text-amber-500 hover:text-rose-600 hover:bg-rose-50 border-l border-amber-200"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
+                      <div key={hb.id} className="rounded-xl bg-white border border-amber-200 p-2 flex items-center justify-between gap-2 text-xs shadow-2xs">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-slate-900 truncate">{hb.label}</span>
+                            {p.customerPhone && <span className="text-[10px] font-mono text-slate-500">{p.customerPhone}</span>}
+                            {heldTime && (
+                              <span className="text-[10px] text-amber-700 inline-flex items-center gap-0.5">
+                                <Clock className="w-2.5 h-2.5" /> {heldTime}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-600 truncate mt-0.5">
+                            {itemsSummary || `${totalUnits} item(s)`}
+                            {moreCount > 0 ? ` +${moreCount} more` : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="font-extrabold text-brand-green tabular-nums">{formatINR(p.grandTotal || 0)}</span>
+                          <button
+                            type="button"
+                            onClick={() => resumeHeldBill(hb)}
+                            className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] inline-flex items-center gap-1"
+                          >
+                            <PlayCircle className="w-3 h-3" /> Resume
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteHeldBill(hb)}
+                            title="Discard held bill"
+                            className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -2125,6 +2405,646 @@ export default function PosPage() {
           </div>
         </div>
       )}
+
+      {/* POS Live Sales & Payment Breakdown Report Modal */}
+      {showSalesReportModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4 no-print">
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 max-w-3xl w-full max-h-[88vh] flex flex-col space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-display font-bold text-lg text-slate-900 flex items-center gap-2">
+                  <FileText className="w-5 h-5 text-brand-green" /> POS Sales &amp; Payment Report
+                </h3>
+                <p className="text-[11px] text-slate-500">Live store sales, held/suspended bills, and UPI / Cash / Card transaction counts.</p>
+              </div>
+              <button type="button" onClick={() => setShowSalesReportModal(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {([
+                  ['today', 'Today'],
+                  ['yesterday', 'Yesterday'],
+                  ['7d', '7 Days'],
+                  ['30d', '30 Days'],
+                  ['all', 'All Time'],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setPosReportRange(key)}
+                    className={`px-3 py-1.5 rounded-xl font-bold border transition ${
+                      posReportRange === key
+                        ? 'bg-brand-ink text-white border-brand-ink'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={exportPosReportCsv}
+                disabled={!posSalesReport?.orders?.length}
+                className="px-3.5 py-1.5 rounded-xl bg-brand-green hover:bg-brand-green-dark disabled:opacity-40 text-white font-bold inline-flex items-center gap-1"
+              >
+                <Download className="w-3.5 h-3.5" /> Export CSV
+              </button>
+            </div>
+
+            {posSalesReportLoading ? (
+              <p className="text-center text-slate-400 py-8">Loading sales report...</p>
+            ) : posSalesReport ? (
+              <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                    <div className="text-slate-500">Completed Sales</div>
+                    <div className="text-lg font-extrabold text-slate-900">{posSalesReport.summary?.pos_orders || 0} bills</div>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+                    <div className="text-emerald-800 font-semibold">Total Revenue</div>
+                    <div className="text-lg font-extrabold text-brand-green">{formatINR(posSalesReport.summary?.gross_sales)}</div>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200">
+                    <div className="text-amber-800 font-semibold">Held / Suspended</div>
+                    <div className="text-lg font-extrabold text-amber-700">{posSalesReport.summary?.held_count || 0} ({formatINR(posSalesReport.summary?.held_value)})</div>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200">
+                    <div className="text-rose-700 font-semibold">Refunds</div>
+                    <div className="text-lg font-extrabold text-rose-700">{formatINR(posSalesReport.summary?.refunds)}</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {(['upi', 'cash', 'debit_card', 'credit_card', 'store_credit'] as const).map((m) => {
+                    const row = (posSalesReport.paymentBreakdown || []).find((x: any) => x.method === m);
+                    return (
+                      <div key={m} className="p-2.5 rounded-xl border border-slate-200 bg-white">
+                        <div className="text-[10px] font-bold uppercase text-slate-400">{m.replace('_', ' ')}</div>
+                        <div className="text-sm font-extrabold text-slate-900 tabular-nums">{formatINR(row?.total || 0)}</div>
+                        <div className="text-[10px] text-slate-500">{row?.transactions || 0} txns</div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 overflow-hidden">
+                  <div className="bg-slate-50 px-3 py-2 font-bold text-slate-700 border-b border-slate-200">
+                    Transactions ({posSalesReport.orders?.length || 0})
+                  </div>
+                  <div className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                    {(posSalesReport.orders || []).map((o: any) => (
+                      <div key={o.id} className="px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+                        <div className="min-w-0">
+                          <span className="font-mono font-bold text-slate-900">{o.invoice_number || o.order_number}</span>
+                          <span className="text-slate-500 ml-2">{o.customer_name || 'Walk-in'}</span>
+                          <span className="text-slate-400 ml-2 uppercase font-mono">({o.payment_methods})</span>
+                        </div>
+                        <span className="font-bold text-brand-green tabular-nums shrink-0">{formatINR(o.total_amount)}</span>
+                      </div>
+                    ))}
+                    {(!posSalesReport.orders || posSalesReport.orders.length === 0) && (
+                      <p className="p-6 text-center text-slate-400">No transactions in this period.</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {/* POS Customers Directory & History Modal */}
+      {showCustomersModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4 no-print">
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 max-w-3xl w-full max-h-[86vh] flex flex-col space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-display font-bold text-lg text-slate-900 flex items-center gap-2">
+                  <Users className="w-5 h-5 text-brand-blue" /> Customers Directory
+                </h3>
+                <p className="text-[11px] text-slate-500">All POS &amp; online customers with pets, store credit, spend &amp; bill history.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCustomersModal(false);
+                    setShowNewCustomer(true);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-brand-green hover:bg-brand-green-dark text-white font-bold inline-flex items-center gap-1"
+                >
+                  <UserPlus className="w-3.5 h-3.5" /> New Customer
+                </button>
+                <button type="button" onClick={() => setShowCustomersModal(false)} className="text-slate-400 hover:text-slate-700">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                value={crmCustomerSearch}
+                onChange={(e) => setCrmCustomerSearch(e.target.value)}
+                placeholder="Search customer by name, phone number, or email..."
+                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-brand-blue focus:outline-none"
+              />
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+              {crmCustomersLoading ? (
+                <p className="text-center text-slate-400 py-10">Loading customers...</p>
+              ) : crmCustomers.length === 0 ? (
+                <p className="text-center text-slate-400 py-10">No customers found. Click &ldquo;New Customer&rdquo; to add one.</p>
+              ) : (
+                crmCustomers.map((c) => {
+                  const petsList = Array.isArray(c.pets) ? c.pets : [];
+                  return (
+                    <div key={c.id} className="rounded-2xl border border-slate-200 p-3.5 hover:border-brand-blue/60 transition flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-sm text-slate-900">{c.full_name}</span>
+                          <span className="font-mono text-[11px] text-slate-600">{c.phone}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-bold uppercase text-slate-700">
+                            {c.segment || 'customer'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2">
+                          <span>Bills: <strong className="text-slate-800">{c.order_count || 0}</strong></span>
+                          <span>• Spend: <strong className="text-brand-green">{formatINR(c.lifetime_value || 0)}</strong></span>
+                          <span>• Credit: <strong className="text-brand-blue">{formatINR(c.store_credit || 0)}</strong></span>
+                          {petsList.length > 0 && (
+                            <span>• Pets: <strong className="text-slate-700">{petsList.map((pt: any) => pt.pet_name).join(', ')}</strong></span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCustomer(c);
+                            setCustomerName(c.full_name);
+                            setCustomerPhone(c.phone);
+                            setCustomerMatches([]);
+                            setShowCustomersModal(false);
+                            showToast(`Selected customer: ${c.full_name}`, 'ok');
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-brand-green hover:bg-brand-green-dark text-white font-bold inline-flex items-center gap-1"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" /> Select for Bill
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowCustomersModal(false);
+                            setBillHistorySearch(c.phone || c.full_name || '');
+                            setBillHistoryRange('all');
+                            setShowBillHistory(true);
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold inline-flex items-center gap-1"
+                        >
+                          <History className="w-3.5 h-3.5" /> Bills
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Held Bills Detailed Drawer / Modal */}
+      {showHeldModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4 no-print">
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 max-w-2xl w-full max-h-[85vh] flex flex-col space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
+                  <PauseCircle className="w-4 h-4 text-amber-600" /> Held Bills ({heldBills.length})
+                </h3>
+                <p className="text-[11px] text-slate-500">Resuming a held bill automatically holds your active cart if it has items.</p>
+              </div>
+              <button type="button" onClick={() => setShowHeldModal(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-3">
+              {heldBills.map((hb) => {
+                const p = parseHeldPayload(hb.payload);
+                const heldCart: any[] = Array.isArray(p.cart) ? p.cart : [];
+                return (
+                  <div key={hb.id} className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <div className="font-bold text-sm text-slate-900">{hb.label}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {p.customerPhone ? `${p.customerPhone} • ` : ''}
+                          Held at {new Date(hb.created_at).toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-base font-extrabold text-brand-green tabular-nums">{formatINR(p.grandTotal || 0)}</span>
+                        <button
+                          type="button"
+                          onClick={() => resumeHeldBill(hb)}
+                          className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold inline-flex items-center gap-1"
+                        >
+                          <PlayCircle className="w-3.5 h-3.5" /> Resume Bill
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteHeldBill(hb)}
+                          className="px-2.5 py-1.5 rounded-xl border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 font-bold"
+                        >
+                          Discard
+                        </button>
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-white border border-amber-100 divide-y divide-slate-100">
+                      {heldCart.map((it, idx) => (
+                        <div key={idx} className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-slate-800 truncate">{it.productName} ({it.variantName})</span>
+                          <span className="shrink-0 text-slate-600 tabular-nums">
+                            ×{it.quantity} • <strong>{formatINR(Number(it.unitPrice) * Number(it.quantity))}</strong>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+              {heldBills.length === 0 && (
+                <p className="text-center text-slate-400 py-8">No held bills right now.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Searchable POS Bill History Modal (Today, Yesterday, 7 Days, All + Reprint / Edit / Return) */}
+      {showBillHistory && (
+        <div className="fixed inset-0 z-50 bg-black/50 grid place-items-center p-4 no-print">
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 max-w-4xl w-full max-h-[88vh] flex flex-col space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-display font-bold text-lg text-slate-900 flex items-center gap-2">
+                  <History className="w-5 h-5 text-brand-green" /> POS Bill History
+                </h3>
+                <p className="text-[11px] text-slate-500">Search past bills by invoice #, customer name, phone, or product — reprint, edit items, or process returns.</p>
+              </div>
+              <button type="button" onClick={() => setShowBillHistory(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={billHistorySearch}
+                  onChange={(e) => setBillHistorySearch(e.target.value)}
+                  placeholder="Search invoice # (POS-5022), customer name, phone, or item..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-brand-green focus:outline-none"
+                />
+              </div>
+              <div className="flex gap-1.5">
+                {([
+                  ['today', 'Today'],
+                  ['yesterday', 'Yesterday'],
+                  ['7d', 'Last 7 Days'],
+                  ['all', 'All Bills'],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setBillHistoryRange(key)}
+                    className={`px-3 py-2 rounded-xl font-bold border transition ${
+                      billHistoryRange === key
+                        ? 'bg-brand-ink text-white border-brand-ink'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+              {billHistoryLoading ? (
+                <p className="text-center text-slate-400 py-10">Loading bills...</p>
+              ) : billHistory.length === 0 ? (
+                <p className="text-center text-slate-400 py-10">No bills match your search or date filter.</p>
+              ) : (
+                billHistory.map((b) => {
+                  const wasEdited = String(b.notes || '').includes('Edited ');
+                  const canEdit = b.status !== 'returned' && b.status !== 'cancelled';
+                  const itemsPreview = (b.items || [])
+                    .map((it: any) => `${it.productName} ×${it.quantity}`)
+                    .join(' • ');
+                  return (
+                    <div key={b.id} className="rounded-2xl border border-slate-200 p-3.5 hover:border-brand-green/60 transition space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono font-extrabold text-sm text-slate-900">{b.invoice_number || b.order_number}</span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            b.status === 'returned'
+                              ? 'bg-rose-100 text-rose-700'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}>
+                            {b.status === 'returned' ? 'Returned' : 'Paid'}
+                          </span>
+                          {wasEdited && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-blue-100 text-brand-blue">
+                              Edited
+                            </span>
+                          )}
+                          <span className="text-[11px] text-slate-500">
+                            {new Date(b.created_at).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-base font-extrabold text-brand-green tabular-nums">{formatINR(b.total_amount)}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowBillHistory(false);
+                              reprintBill(b.id);
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold inline-flex items-center gap-1"
+                          >
+                            <Printer className="w-3.5 h-3.5" /> Reprint
+                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => openEditBillModal(b)}
+                              className="px-2.5 py-1.5 rounded-xl bg-brand-blue hover:bg-brand-blue-dark text-white font-bold inline-flex items-center gap-1"
+                            >
+                              <Pencil className="w-3.5 h-3.5" /> Edit Bill
+                            </button>
+                          )}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowBillHistory(false);
+                                setShowReturn(true);
+                                loadBillForReturn(b.id);
+                              }}
+                              className="px-2.5 py-1.5 rounded-xl bg-orange-50 border border-orange-200 hover:bg-brand-orange hover:text-white text-brand-orange-dark font-bold inline-flex items-center gap-1"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" /> Return
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                        <span className="truncate">
+                          <strong>{b.customer_name || 'Walk-in'}</strong>
+                          {b.customer_phone ? ` (${b.customer_phone})` : ''}
+                          {' — '}
+                          {itemsPreview || 'No items'}
+                        </span>
+                        <span className="shrink-0 text-slate-500 uppercase font-mono">
+                          {(b.payments || []).map((p: any) => `${String(p.method || '').replace('_', ' ')}: ${formatINR(p.amount)}`).join(' + ')}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit / Exchange Existing Bill Modal */}
+      {editingBill && (() => {
+        const origTotal = Number(editingBill.total_amount || 0);
+        const origDisc = Number(editingBill.discount_amount || 0);
+        const origShip = Number(editingBill.shipping_charge || 0);
+        const newSub = editBillItems.reduce((s, it) => s + it.unitPrice * it.quantity, 0);
+        const newTotal = Math.max(0, Number((newSub - Math.min(origDisc, newSub) + origShip).toFixed(2)));
+        const diff = Number((newTotal - origTotal).toFixed(2));
+        const addMatches = editAddSearch.trim().length >= 1
+          ? products
+              .flatMap((p) =>
+                (p.variants || []).map((v: any) => ({
+                  variantId: v.id,
+                  sku: v.sku,
+                  productName: p.name,
+                  variantName: v.variant_name,
+                  unitPrice: Number(v.effective_pos_price ?? v.pos_price ?? v.sale_price ?? v.selling_price),
+                  avail: Math.max(0, Number(v.stock_on_hand) - Number(v.stock_reserved || 0)),
+                })),
+              )
+              .filter((x) => {
+                const q = editAddSearch.trim().toLowerCase();
+                return (
+                  x.productName.toLowerCase().includes(q) ||
+                  String(x.sku || '').toLowerCase().includes(q) ||
+                  String(x.variantName || '').toLowerCase().includes(q)
+                );
+              })
+              .slice(0, 6)
+          : [];
+
+        return (
+          <div className="fixed inset-0 z-[60] bg-black/60 grid place-items-center p-4 no-print">
+            <form onSubmit={handleSaveEditedBill} className="bg-white rounded-3xl border border-slate-200 p-6 max-w-2xl w-full max-h-[90vh] overflow-y-auto space-y-4 text-xs">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                  <h3 className="font-display font-bold text-lg text-slate-900 flex items-center gap-2">
+                    <Pencil className="w-4 h-4 text-brand-blue" /> Edit Bill {editingBill.invoice_number}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Customer: <strong>{editingBill.customer_name || 'Walk-in'}</strong> • Stock is automatically restocked/deducted on save.
+                  </p>
+                </div>
+                <button type="button" onClick={() => setEditingBill(null)} className="text-slate-400 hover:text-slate-700">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Current Items on Bill */}
+              <div className="space-y-2">
+                <div className="font-bold text-slate-700">Items on This Bill</div>
+                <div className="rounded-2xl border border-slate-200 divide-y divide-slate-100">
+                  {editBillItems.map((it) => (
+                    <div key={it.variantId} className="p-3 flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-slate-900 truncate">{it.productName}</div>
+                        <div className="text-[11px] text-slate-500">{it.variantName} • {formatINR(it.unitPrice)} each</div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditBillItems((prev) =>
+                              prev
+                                .map((x) => (x.variantId === it.variantId ? { ...x, quantity: x.quantity - 1 } : x))
+                                .filter((x) => x.quantity > 0),
+                            )
+                          }
+                          className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold"
+                        >
+                          -
+                        </button>
+                        <span className="w-6 text-center font-bold">{it.quantity}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditBillItems((prev) =>
+                              prev.map((x) => (x.variantId === it.variantId ? { ...x, quantity: x.quantity + 1 } : x)),
+                            )
+                          }
+                          className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold"
+                        >
+                          +
+                        </button>
+                        <span className="w-20 text-right font-bold tabular-nums">{formatINR(it.unitPrice * it.quantity)}</span>
+                        <button
+                          type="button"
+                          onClick={() => setEditBillItems((prev) => prev.filter((x) => x.variantId !== it.variantId))}
+                          className="p-1 text-slate-400 hover:text-rose-600"
+                          title="Remove item"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  {editBillItems.length === 0 && (
+                    <p className="p-4 text-center text-rose-600 font-semibold">Add at least one replacement item below (or use Return for a full refund).</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Add Replacement / Extra Item Picker */}
+              <div className="space-y-1.5">
+                <div className="font-bold text-slate-700">Add Replacement or Extra Item</div>
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={editAddSearch}
+                    onChange={(e) => setEditAddSearch(e.target.value)}
+                    placeholder="Type product name or SKU to add to this bill..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-brand-green focus:outline-none"
+                  />
+                </div>
+                {addMatches.length > 0 && (
+                  <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100 max-h-40 overflow-y-auto shadow-sm">
+                    {addMatches.map((m) => (
+                      <button
+                        key={m.variantId}
+                        type="button"
+                        disabled={m.avail <= 0}
+                        onClick={() => {
+                          setEditBillItems((prev) => {
+                            const exists = prev.find((x) => x.variantId === m.variantId);
+                            if (exists) {
+                              return prev.map((x) => (x.variantId === m.variantId ? { ...x, quantity: x.quantity + 1 } : x));
+                            }
+                            return [...prev, { variantId: m.variantId, sku: m.sku, productName: m.productName, variantName: m.variantName, quantity: 1, unitPrice: m.unitPrice }];
+                          });
+                          setEditAddSearch('');
+                        }}
+                        className="w-full px-3 py-2 text-left hover:bg-emerald-50 disabled:opacity-40 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 truncate">{m.productName} ({m.variantName})</div>
+                          <div className="text-[10px] font-mono text-slate-500">{m.sku} • Avail: {m.avail}</div>
+                        </div>
+                        <span className="inline-flex items-center gap-1 font-bold text-brand-green shrink-0">
+                          <Plus className="w-3.5 h-3.5" /> {formatINR(m.unitPrice)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Balance Difference & Settlement */}
+              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-2">
+                <div className="flex justify-between text-slate-600">
+                  <span>Original Bill Total</span>
+                  <span className="font-bold tabular-nums">{formatINR(origTotal)}</span>
+                </div>
+                <div className="flex justify-between text-slate-900 font-bold">
+                  <span>New Bill Total</span>
+                  <span className="tabular-nums">{formatINR(newTotal)}</span>
+                </div>
+                <div className={`pt-2 border-t border-slate-200 flex justify-between items-center font-extrabold text-sm ${
+                  diff > 0 ? 'text-brand-blue' : diff < 0 ? 'text-brand-orange-dark' : 'text-emerald-700'
+                }`}>
+                  <span>{diff > 0 ? 'Collect Balance from Customer' : diff < 0 ? 'Refund Difference to Customer' : 'Even Exchange (No Balance)'}</span>
+                  <span className="tabular-nums">{diff === 0 ? '₹0' : formatINR(Math.abs(diff))}</span>
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                {diff !== 0 && (
+                  <label className="block space-y-1">
+                    <span className="font-semibold text-slate-600">{diff > 0 ? 'Balance Payment Method' : 'Refund Method'}</span>
+                    <select
+                      value={editAdjMethod}
+                      onChange={(e) => setEditAdjMethod(e.target.value as any)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                    >
+                      <option value="cash">Cash</option>
+                      <option value="upi">UPI</option>
+                      <option value="debit_card">Debit Card</option>
+                      <option value="credit_card">Credit Card</option>
+                      {diff < 0 && <option value="store_credit">Store Credit (Wallet)</option>}
+                    </select>
+                  </label>
+                )}
+                {diff > 0 && editAdjMethod !== 'cash' && (
+                  <label className="block space-y-1">
+                    <span className="font-semibold text-slate-600">UTR / Auth Ref # (optional)</span>
+                    <input
+                      value={editAdjRef}
+                      onChange={(e) => setEditAdjRef(e.target.value)}
+                      placeholder="UTR / Ref #"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
+                    />
+                  </label>
+                )}
+                <label className="block space-y-1 sm:col-span-2">
+                  <span className="font-semibold text-slate-600">Edit Reason</span>
+                  <input
+                    required
+                    value={editReason}
+                    onChange={(e) => setEditReason(e.target.value)}
+                    placeholder="e.g. Customer swapped 1kg pack for 3kg pack"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                </label>
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <button type="button" onClick={() => setEditingBill(null)} className="flex-1 py-2.5 rounded-xl border border-slate-200 font-bold text-slate-700">
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!editBillItems.length || savingBillEdit}
+                  className="flex-1 py-2.5 rounded-xl bg-brand-green hover:bg-brand-green-dark disabled:bg-slate-300 text-white font-bold"
+                >
+                  {savingBillEdit ? 'Saving...' : 'Save Edited Bill & Print Receipt'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       {/* Client-Side Printer Auto-Detection & Configuration Modal */}
       {showPrinterModal && (

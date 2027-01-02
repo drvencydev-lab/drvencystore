@@ -48,6 +48,14 @@ export default function AdminDashboardPage() {
   const [openAddProductTrigger, setOpenAddProductTrigger] = useState(false);
   const [productInitialSubView, setProductInitialSubView] = useState<'master' | 'import' | 'supplier_links'>('master');
   const [overview, setOverview] = useState<any>(null);
+  const [salesReportRange, setSalesReportRange] = useState<'today' | 'yesterday' | '7d' | '30d' | 'all'>('today');
+  const [salesReport, setSalesReport] = useState<any>(null);
+  const [salesReportLoading, setSalesReportLoading] = useState(false);
+
+  // CA-Ready GST Filing Report (GSTR-1 / GSTR-3B / HSN Summary)
+  const [gstMonth, setGstMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [gstReport, setGstReport] = useState<any>(null);
+  const [gstReportLoading, setGstReportLoading] = useState(false);
   const [products, setProducts] = useState<any[]>([]);
   const [invSummary, setInvSummary] = useState<any>(null);
   const [batches, setBatches] = useState<any[]>([]);
@@ -126,6 +134,121 @@ export default function AdminDashboardPage() {
       ['super_admin', 'business_owner', 'store_manager', 'purchase_manager', 'order_manager', 'marketing_manager', 'accountant'].includes(r),
     ),
   );
+
+  useEffect(() => {
+    if (!token || tab !== 'overview') return;
+    setSalesReportLoading(true);
+    apiFetch(`/api/v1/analytics/sales-report?range=${salesReportRange}`, { token })
+      .then(setSalesReport)
+      .catch(() => setSalesReport(null))
+      .finally(() => setSalesReportLoading(false));
+  }, [token, tab, salesReportRange, overview]);
+
+  useEffect(() => {
+    if (!token || tab !== 'overview') return;
+    setGstReportLoading(true);
+    apiFetch(`/api/v1/analytics/gst-report?month=${gstMonth}`, { token })
+      .then(setGstReport)
+      .catch(() => setGstReport(null))
+      .finally(() => setGstReportLoading(false));
+  }, [token, tab, gstMonth, overview]);
+
+  const downloadCsvFile = (filename: string, lines: string[]) => {
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportGstSalesRegisterCsv = () => {
+    if (!gstReport?.invoices?.length) return;
+    const header = 'Invoice Number,Invoice Date,Channel,Status,Customer Name,Phone,Place of Supply,Taxable Value,CGST,SGST,IGST,Total Invoice Value';
+    const rows = gstReport.invoices.map((i: any) =>
+      [
+        i.invoice_number || i.order_number || '',
+        new Date(i.created_at).toLocaleDateString('en-IN'),
+        i.source || '',
+        i.status || '',
+        `"${String(i.customer_name || 'Walk-in').replace(/"/g, '""')}"`,
+        i.customer_phone || '',
+        `"${String(i.place_of_supply || 'Telangana').replace(/"/g, '""')}"`,
+        Number(i.taxable_value || 0).toFixed(2),
+        Number(i.cgst || 0).toFixed(2),
+        Number(i.sgst || 0).toFixed(2),
+        Number(i.igst || 0).toFixed(2),
+        Number(i.total_amount || 0).toFixed(2),
+      ].join(','),
+    );
+    downloadCsvFile(`GSTR1-Sales-Register-${gstMonth}.csv`, [header, ...rows]);
+  };
+
+  const exportGstHsnCsv = () => {
+    if (!gstReport?.hsnSummary?.length) return;
+    const header = 'HSN Code,UQC,GST Rate (%),Total Quantity,Total Value,Taxable Value,CGST,SGST,IGST,Total Tax';
+    const rows = gstReport.hsnSummary.map((h: any) =>
+      [
+        h.hsn_code,
+        'NOS',
+        Number(h.gst_rate || 0).toFixed(2),
+        h.total_qty,
+        Number(h.total_value || 0).toFixed(2),
+        Number(h.taxable_value || 0).toFixed(2),
+        Number(h.cgst || 0).toFixed(2),
+        Number(h.sgst || 0).toFixed(2),
+        Number(h.igst || 0).toFixed(2),
+        Number(h.total_tax || 0).toFixed(2),
+      ].join(','),
+    );
+    downloadCsvFile(`GSTR1-HSN-Summary-${gstMonth}.csv`, [header, ...rows]);
+  };
+
+  const exportGstCreditNotesCsv = () => {
+    if (!gstReport?.creditNotes?.length) return;
+    const header = 'Credit Note / Return #,Original Invoice #,Date,Customer,Refund Method,Refund Amount,Reason';
+    const rows = gstReport.creditNotes.map((r: any) =>
+      [
+        r.return_number,
+        r.invoice_number || r.order_number || '',
+        new Date(r.created_at).toLocaleDateString('en-IN'),
+        `"${String(r.customer_name || 'Walk-in').replace(/"/g, '""')}"`,
+        r.refund_method || '',
+        Number(r.refund_amount || 0).toFixed(2),
+        `"${String(r.reason || '').replace(/"/g, '""')}"`,
+      ].join(','),
+    );
+    downloadCsvFile(`GSTR1-Credit-Notes-${gstMonth}.csv`, [header, ...rows]);
+  };
+
+  const exportSalesReportCsv = () => {
+    if (!salesReport?.orders?.length) return;
+    const header = 'Invoice,Order Number,Channel,Status,Customer,Phone,Cashier,Payment Methods,Discount,Tax,Total,Date';
+    const rows = salesReport.orders.map((o: any) =>
+      [
+        o.invoice_number || '',
+        o.order_number || '',
+        o.source || '',
+        o.status || '',
+        `"${String(o.customer_name || 'Walk-in').replace(/"/g, '""')}"`,
+        o.customer_phone || '',
+        `"${String(o.cashier_name || '').replace(/"/g, '""')}"`,
+        `"${String(o.payment_methods || '').replace(/"/g, '""')}"`,
+        Number(o.discount_amount || 0).toFixed(2),
+        Number(o.tax_amount || 0).toFixed(2),
+        Number(o.total_amount || 0).toFixed(2),
+        new Date(o.created_at).toISOString(),
+      ].join(','),
+    );
+    const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `drvenky-sales-report-${salesReportRange}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const loadAll = async () => {
     if (!token || !hasAdminRole) return;
@@ -614,14 +737,21 @@ export default function AdminDashboardPage() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
             <div className="bg-white rounded-2xl border border-slate-200 p-5">
               <div className="text-xs text-slate-500">Gross Sales</div>
               <div className="text-2xl font-extrabold text-slate-900 mt-1">{formatINR(overview?.summary?.gross_sales)}</div>
+              <div className="text-[11px] text-emerald-700 font-semibold mt-1">Today: {formatINR(overview?.todaySummary?.today_sales)}</div>
             </div>
             <div className="bg-white rounded-2xl border border-slate-200 p-5">
-              <div className="text-xs text-slate-500">Total Orders (Online + POS)</div>
+              <div className="text-xs text-slate-500">Total Sales (POS + Web)</div>
               <div className="text-2xl font-extrabold text-brand-blue mt-1">{overview?.summary?.total_orders || 0}</div>
+              <div className="text-[11px] text-slate-500 mt-1">Today POS: {overview?.todaySummary?.today_pos_orders || 0} bills</div>
+            </div>
+            <div className="bg-white rounded-2xl border border-amber-200 p-5">
+              <div className="text-xs text-amber-800 font-semibold">Held / Suspended Bills</div>
+              <div className="text-2xl font-extrabold text-amber-600 mt-1">{overview?.heldSummary?.held_count || 0}</div>
+              <div className="text-[11px] text-slate-500 mt-1">Value: {formatINR(overview?.heldSummary?.held_value)}</div>
             </div>
             <div className="bg-white rounded-2xl border border-slate-200 p-5">
               <div className="text-xs text-slate-500">Inventory Cost Valuation</div>
@@ -631,6 +761,195 @@ export default function AdminDashboardPage() {
               <div className="text-xs text-slate-500">Expiring Within 30 Days</div>
               <div className="text-2xl font-extrabold text-brand-orange mt-1">{invSummary?.expiryAlerts?.within30Days || 0} batches</div>
             </div>
+          </div>
+
+          {/* Detailed Store Sales & Payment Mode Report */}
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display font-bold text-base text-slate-900">Store Sales &amp; Payment Mode Report</h2>
+                <p className="text-xs text-slate-500">Live breakdown of completed sales, held bills, and UPI / Cash / Card transactions.</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {([
+                  ['today', 'Today'],
+                  ['yesterday', 'Yesterday'],
+                  ['7d', '7 Days'],
+                  ['30d', '30 Days'],
+                  ['all', 'All Time'],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setSalesReportRange(key)}
+                    className={`px-3 py-1.5 rounded-xl font-bold border transition ${
+                      salesReportRange === key
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={exportSalesReportCsv}
+                  disabled={!salesReport?.orders?.length}
+                  className="px-3 py-1.5 rounded-xl bg-brand-green hover:bg-brand-green-dark disabled:opacity-40 text-white font-bold"
+                >
+                  Export CSV
+                </button>
+              </div>
+            </div>
+
+            {salesReportLoading ? (
+              <p className="text-xs text-slate-400 py-4">Loading sales report...</p>
+            ) : salesReport ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                    <div className="text-slate-500">Completed Sales</div>
+                    <div className="text-lg font-extrabold text-slate-900 mt-0.5">{salesReport.summary?.total_orders || 0} bills</div>
+                    <div className="text-[11px] text-slate-500">POS: {salesReport.summary?.pos_orders || 0} • Web: {salesReport.summary?.online_orders || 0}</div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
+                    <div className="text-emerald-800 font-semibold">Period Revenue</div>
+                    <div className="text-lg font-extrabold text-brand-green mt-0.5">{formatINR(salesReport.summary?.gross_sales)}</div>
+                    <div className="text-[11px] text-emerald-700">Discounts: {formatINR(salesReport.summary?.total_discounts)}</div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200">
+                    <div className="text-amber-800 font-semibold">Suspended / Held</div>
+                    <div className="text-lg font-extrabold text-amber-700 mt-0.5">{salesReport.summary?.held_count || 0} bills</div>
+                    <div className="text-[11px] text-amber-700">Pending: {formatINR(salesReport.summary?.held_value)}</div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200">
+                    <div className="text-rose-700 font-semibold">Refunds / Returns</div>
+                    <div className="text-lg font-extrabold text-rose-700 mt-0.5">{formatINR(salesReport.summary?.refunds)}</div>
+                    <div className="text-[11px] text-rose-600">GST: {formatINR(salesReport.summary?.total_tax)}</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+                  {(['upi', 'cash', 'debit_card', 'credit_card', 'store_credit'] as const).map((m) => {
+                    const row = (salesReport.paymentBreakdown || []).find((x: any) => x.method === m);
+                    return (
+                      <div key={m} className="p-3 rounded-2xl border border-slate-200 bg-white">
+                        <div className="text-[10px] font-bold uppercase text-slate-400">{m.replace('_', ' ')}</div>
+                        <div className="text-base font-extrabold text-slate-900 mt-0.5 tabular-nums">{formatINR(row?.total || 0)}</div>
+                        <div className="text-[11px] text-slate-500">{row?.transactions || 0} txns</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {/* CA-Ready GST Filing Pack (GSTR-1 / GSTR-3B / HSN Summary) */}
+          <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display font-bold text-base text-slate-900">CA-Ready GST Filing Report (GSTR-1 / GSTR-3B)</h2>
+                <p className="text-xs text-slate-500">
+                  Monthly taxable value, CGST/SGST/IGST breakup, HSN Table-12 summary &amp; Credit Notes ready to email to your CA or upload to Tally/ClearTax.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <input
+                  type="month"
+                  value={gstMonth}
+                  onChange={(e) => setGstMonth(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 font-mono font-bold text-slate-800"
+                />
+                <button
+                  type="button"
+                  onClick={exportGstSalesRegisterCsv}
+                  disabled={!gstReport?.invoices?.length}
+                  className="px-3 py-1.5 rounded-xl bg-brand-blue hover:bg-brand-blue-dark disabled:opacity-40 text-white font-bold"
+                >
+                  GSTR-1 Sales CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={exportGstHsnCsv}
+                  disabled={!gstReport?.hsnSummary?.length}
+                  className="px-3 py-1.5 rounded-xl bg-brand-green hover:bg-brand-green-dark disabled:opacity-40 text-white font-bold"
+                >
+                  HSN Summary CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={exportGstCreditNotesCsv}
+                  disabled={!gstReport?.creditNotes?.length}
+                  className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 disabled:opacity-40 text-amber-900 font-bold"
+                >
+                  Credit Notes CSV ({gstReport?.creditNotes?.length || 0})
+                </button>
+              </div>
+            </div>
+
+            {gstReportLoading ? (
+              <p className="text-xs text-slate-400 py-4">Computing GST report for {gstMonth}...</p>
+            ) : gstReport ? (
+              <div className="space-y-4 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                    <div className="text-slate-500">Taxable Value</div>
+                    <div className="text-base font-extrabold text-slate-900 tabular-nums">{formatINR(gstReport.summary?.taxableValue)}</div>
+                    <div className="text-[10px] text-slate-500">{gstReport.summary?.invoiceCount || 0} invoices</div>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200">
+                    <div className="text-brand-blue font-semibold">CGST Output</div>
+                    <div className="text-base font-extrabold text-brand-blue tabular-nums">{formatINR(gstReport.summary?.cgst)}</div>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200">
+                    <div className="text-brand-blue font-semibold">SGST Output</div>
+                    <div className="text-base font-extrabold text-brand-blue tabular-nums">{formatINR(gstReport.summary?.sgst)}</div>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+                    <div className="text-emerald-800 font-semibold">Total GST</div>
+                    <div className="text-base font-extrabold text-brand-green tabular-nums">{formatINR(gstReport.summary?.totalGst)}</div>
+                    <div className="text-[10px] text-emerald-700">GSTIN: {gstReport.store?.gstin}</div>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200">
+                    <div className="text-amber-800 font-semibold">Credit Notes</div>
+                    <div className="text-base font-extrabold text-amber-700 tabular-nums">{formatINR(gstReport.summary?.creditNotesValue)}</div>
+                    <div className="text-[10px] text-amber-700">{gstReport.summary?.creditNotesCount || 0} returns</div>
+                  </div>
+                </div>
+
+                {gstReport.hsnSummary?.length > 0 && (
+                  <div className="overflow-x-auto rounded-2xl border border-slate-200">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+                        <tr>
+                          <th className="p-2.5">HSN Code</th>
+                          <th className="p-2.5 text-right">GST %</th>
+                          <th className="p-2.5 text-right">Qty</th>
+                          <th className="p-2.5 text-right">Taxable</th>
+                          <th className="p-2.5 text-right">CGST</th>
+                          <th className="p-2.5 text-right">SGST</th>
+                          <th className="p-2.5 text-right">Total Value</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 tabular-nums">
+                        {gstReport.hsnSummary.slice(0, 8).map((h: any, idx: number) => (
+                          <tr key={idx}>
+                            <td className="p-2.5 font-mono font-bold text-slate-900">{h.hsn_code}</td>
+                            <td className="p-2.5 text-right">{Number(h.gst_rate || 0)}%</td>
+                            <td className="p-2.5 text-right">{h.total_qty}</td>
+                            <td className="p-2.5 text-right">{formatINR(h.taxable_value)}</td>
+                            <td className="p-2.5 text-right">{formatINR(h.cgst)}</td>
+                            <td className="p-2.5 text-right">{formatINR(h.sgst)}</td>
+                            <td className="p-2.5 text-right font-bold text-slate-900">{formatINR(h.total_value)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ) : null}
           </div>
 
           <div className="grid lg:grid-cols-2 gap-6">
